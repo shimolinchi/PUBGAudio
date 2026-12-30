@@ -40,28 +40,54 @@ def main():
         raw_pcm=np.frombuffer(w.readframes(n_windows*crop_frames),dtype='<i2').reshape(n_windows,crop_frames,2)
     distance_scale=checkpoint['config'].get('distance_scale',100.)
     frames=[]
+    batch_size=16
     with torch.inference_mode():
-        for win_idx in range(n_windows):
-            start=win_idx*5.
-            audio=raw_pcm[win_idx].astype(np.float32)/32768
-            out=model(normalize(extract(audio,rate))[None])
-            raw=out['accddoa'][0].numpy() if 'accddoa' in out else np.concatenate([
-                out['accdoa'][0].numpy(),out['distance'][0].numpy()[...,None]],axis=-1)[:,None]
-            own=out['self_logits'][0].sigmoid().tolist() if 'self_logits' in out else [[]]*len(raw)
-            for i,tracks in enumerate(raw):
-                predictions=[]
-                for slot,classes in enumerate(tracks):
-                    for cls,value in enumerate(classes):
-                        activity=float(np.linalg.norm(value[:3]))
-                        predictions.append(dict(slot=slot,class_index=cls,activity_vector_norm=activity,
-                            azimuth_degrees=math.degrees(math.atan2(float(value[0]),float(value[1])))%360,
-                            distance_units=float(value[3])*distance_scale,
-                            raw_xyzd=value.tolist(),direction_confidence=None,distance_confidence=None))
-                scores=np.linalg.norm(tracks[...,:3],axis=-1).max(axis=0)
-                frames.append(dict(start_seconds=round(start+i*.1,4),raw_external_tracks=predictions,
-                    self_probabilities=own[i],
-                    external_class_predictions=presence_predictions(scores,'external',calibration),
-                    self_class_predictions=presence_predictions(own[i],'self',calibration)))
+        for batch_start in range(0, n_windows, batch_size):
+            batch_end=min(n_windows, batch_start + batch_size)
+            feat_batch=torch.stack([
+                normalize(extract(raw_pcm[w_idx].astype(np.float32)/32768, rate))
+                for w_idx in range(batch_start, batch_end)
+            ], dim=0)
+            out=model(feat_batch)
+            if 'accddoa' in out:
+                raw_batch=out['accddoa'].numpy()
+            else:
+                raw_batch=np.concatenate([
+                    out['accdoa'].numpy(), out['distance'].numpy()[...,None]
+                ], axis=-1)[:,:,None]
+            own_batch=out['self_logits'].sigmoid().tolist() if 'self_logits' in out else None
+            activities_batch=np.linalg.norm(raw_batch[...,:3], axis=-1)
+            azimuths_batch=np.degrees(np.arctan2(raw_batch[...,0], raw_batch[...,1])) % 360.0
+            distances_batch=raw_batch[...,3] * distance_scale
+            scores_batch=activities_batch.max(axis=2)
+
+            for b_offset in range(batch_end - batch_start):
+                win_idx=batch_start + b_offset
+                start=win_idx*5.
+                raw=raw_batch[b_offset]
+                own=own_batch[b_offset] if own_batch is not None else [[]]*len(raw)
+                win_act=activities_batch[b_offset]
+                win_az=azimuths_batch[b_offset]
+                win_dist=distances_batch[b_offset]
+                win_scores=scores_batch[b_offset]
+                for i,tracks in enumerate(raw):
+                    predictions=[]
+                    raw_lists=tracks.tolist()
+                    act_i=win_act[i]
+                    az_i=win_az[i]
+                    dist_i=win_dist[i]
+                    for slot,classes in enumerate(raw_lists):
+                        for cls,value_list in enumerate(classes):
+                            predictions.append(dict(slot=slot,class_index=cls,
+                                activity_vector_norm=float(act_i[slot, cls]),
+                                azimuth_degrees=float(az_i[slot, cls]),
+                                distance_units=float(dist_i[slot, cls]),
+                                raw_xyzd=value_list,direction_confidence=None,distance_confidence=None))
+                    scores=win_scores[i]
+                    frames.append(dict(start_seconds=round(start+i*.1,4),raw_external_tracks=predictions,
+                        self_probabilities=own[i],
+                        external_class_predictions=presence_predictions(scores,'external',calibration),
+                        self_class_predictions=presence_predictions(own[i],'self',calibration)))
     result=dict(audio=str(args.audio),checkpoint=str(args.checkpoint),hop_seconds=.1,
         noncausal_window_seconds=5.,adpit_tracks_not_deduplicated=True,real_game_accuracy_not_evaluated=True,
         confidence_schema='class-presence-v1',probability_scope=calibration['scope'] if calibration else None,

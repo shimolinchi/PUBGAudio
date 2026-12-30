@@ -1,6 +1,7 @@
 """Load immutable WAV/NPZ scenes and aligned five-second training crops."""
 from collections import OrderedDict
 import json
+import math
 from pathlib import Path
 import wave
 
@@ -36,40 +37,82 @@ def aligned_targets(labels, start, seconds, classes=3, distance_scale=100.):
     support_start = support_end - power_window_seconds
     support_inside_crop = (support_start >= start-1e-9) & (support_end <= start+seconds+1e-9)
     label_time = support_end - power_window_seconds/2 - 64/44100
+    monotonic = len(label_time) <= 1 or bool(np.all(label_time[:-1] <= label_time[1:]))
+    edges = start + np.arange(frames + 1, dtype=np.float64) * .1
+    bounds = np.searchsorted(label_time, edges, side='left') if monotonic else None
+
+    has_self = 'self_activity' in labels
+    self_act = labels['self_activity'] if has_self else None
+    self_loss_mask = labels['self_activity_loss_mask'] if has_self else None
+    cls_sup_mask = labels['class_supervision_mask']
+    act_loss_mask = labels['activity_loss_mask']
+    track_cls = labels['track_class_index']
+    track_role = labels['track_source_role']
+    track_act = labels['track_activity']
+    track_xy = labels['track_xy']
+    track_dist = labels['track_distance_units']
+    has_loc_obs = 'track_localization_observable' in labels
+    track_loc_obs = labels['track_localization_observable'] if has_loc_obs else None
+
+    supervised_cls = [
+        cls < len(cls_sup_mask) and bool(cls_sup_mask[cls])
+        for cls in range(classes)
+    ]
+    ext_actors_by_cls = [
+        [actor for actor, actor_cls in enumerate(track_cls) if int(actor_cls) == cls and track_role[actor] == 0]
+        if supervised_cls[cls] else []
+        for cls in range(classes)
+    ]
+
     for frame in range(frames):
         # Keep short events in each 100 ms bin. A centre inside the crop does
         # not imply that its complete power-analysis window is inside it.
-        begin, end = start + frame * .1, start + (frame + 1) * .1
-        idx = np.flatnonzero((label_time >= begin) & (label_time < end))
-        if not len(idx):
-            mask[frame] = 0; own_mask[frame] = 0
-            continue
-        if 'self_activity' in labels:
-            own_target[frame] = labels['self_activity'][idx].max(axis=0)
-            own_mask[frame] = labels['self_activity_loss_mask'][idx].min(axis=0)
+        if monotonic:
+            b0, b1 = int(bounds[frame]), int(bounds[frame + 1])
+            if b0 >= b1:
+                mask[frame] = 0; own_mask[frame] = 0
+                continue
+            idx = slice(b0, b1)
+            base_offset = b0
+        else:
+            begin, end = edges[frame], edges[frame + 1]
+            idx = np.flatnonzero((label_time >= begin) & (label_time < end))
+            if not len(idx):
+                mask[frame] = 0; own_mask[frame] = 0
+                continue
+            base_offset = None
+
+        if has_self:
+            own_target[frame] = self_act[idx].max(axis=0)
+            own_mask[frame] = self_loss_mask[idx].min(axis=0)
         for cls in range(classes):
-            if cls >= len(labels['class_supervision_mask']) or not labels['class_supervision_mask'][cls]:
+            if not supervised_cls[cls]:
                 mask[frame,cls] = 0
                 continue
             # Any hidden positive of this class makes its negative slots ambiguous.
-            if not labels['activity_loss_mask'][idx,cls].all():
+            if not act_loss_mask[idx,cls].all():
                 mask[frame,cls] = 0
             values = []
             localizable = []
-            for actor, actor_cls in enumerate(labels['track_class_index']):
-                if int(actor_cls) != cls or labels['track_source_role'][actor] != 0:
+            for actor in ext_actors_by_cls[cls]:
+                actor_slice = track_act[actor,idx]
+                active_rel = np.flatnonzero(actor_slice)
+                if not len(active_rel):
                     continue
-                active_idx = idx[labels['track_activity'][actor,idx].astype(bool)]
-                if not len(active_idx):
-                    continue
-                j = int(active_idx[len(active_idx)//2])
-                xy = labels['track_xy'][actor,j].astype(np.float64)
-                distance = float(labels['track_distance_units'][actor,j])
+                if base_offset is not None:
+                    j = base_offset + int(active_rel[len(active_rel)//2])
+                    loc_ok = float(np.mean(track_loc_obs[actor, base_offset + active_rel]) >= .5) if has_loc_obs else 1.
+                else:
+                    active_idx = idx[active_rel]
+                    j = int(active_idx[len(active_idx)//2])
+                    loc_ok = float(np.mean(track_loc_obs[actor, active_idx]) >= .5) if has_loc_obs else 1.
+                xy = track_xy[actor,j].astype(np.float64)
+                distance = float(track_dist[actor,j])
                 # Our coordinates: x right, y front, z up. All sources are horizontal.
-                direction = xy / max(np.linalg.norm(xy),1e-9)
-                values.append([*direction,0.,distance/distance_scale])
-                localizable.append(float(np.mean(labels['track_localization_observable'][actor,active_idx]) >= .5)
-                    if 'track_localization_observable' in labels else 1.)
+                norm = math.hypot(float(xy[0]), float(xy[1]))
+                inv = 1.0 / max(norm, 1e-9)
+                values.append([float(xy[0]) * inv, float(xy[1]) * inv, 0., distance/distance_scale])
+                localizable.append(loc_ok)
             if len(values) > 3:
                 mask[frame,cls] = 0  # Never silently discard a fourth source.
             counts[frame,cls] = min(len(values),3)

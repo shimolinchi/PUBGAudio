@@ -42,9 +42,19 @@ class FeatureNormalizer:
     def __init__(self, mean, std):
         self.mean = torch.as_tensor(mean).detach().cpu().float().reshape(4, 1, 512)
         self.std = torch.as_tensor(std).detach().cpu().float().reshape(4, 1, 512).clamp_min(1e-5)
+        self._device_cache = {(self.mean.device, self.mean.dtype): (self.mean, self.std)}
 
     def __call__(self, features):
-        return (features - self.mean) / self.std
+        key = (features.device, features.dtype)
+        pair = self._device_cache.get(key)
+        if pair is None:
+            pair = (
+                self.mean.to(device=features.device, dtype=features.dtype),
+                self.std.to(device=features.device, dtype=features.dtype),
+            )
+            self._device_cache[key] = pair
+        mean, std = pair
+        return (features - mean) / std
 
     def state_dict(self):
         return {'mean': self.mean, 'std': self.std}
