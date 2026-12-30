@@ -2,11 +2,13 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 import time
 
 import torch
 from torch.utils.data import default_collate
 
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from pubg_audio.dataset import SyntheticScenes
 from pubg_audio.evaluate import FrameDiagnostics
 from pubg_audio.features import FeatureNormalizer
@@ -67,7 +69,9 @@ def main():
         steps=args.steps,seed=20260907,records=records,diagnostics=diagnostic,elapsed_seconds=round(time.monotonic()-started,3),
         scope='memorization sanity check on seen training crops, not validation or test accuracy',weights_saved=False)
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.output.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+    tmp_output=args.output.with_suffix(args.output.suffix+'.tmp')
+    tmp_output.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+    tmp_output.replace(args.output)
     print(json.dumps(dict(status=report['status'],elapsed_seconds=report['elapsed_seconds'])),flush=True)
 
 

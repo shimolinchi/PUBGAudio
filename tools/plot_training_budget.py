@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 
 
 def draw(axes,path,title):
-    records=[json.loads(s) for s in (path/'metrics.jsonl').read_text().splitlines()]
+    records=[json.loads(s) for s in (path/'metrics.jsonl').read_text(encoding='utf-8').splitlines()]
     epochs=[r['epoch']+1 for r in records]
     train=[r['train_loss'] for r in records]
     validation=[r['validation_loss'] for r in records]

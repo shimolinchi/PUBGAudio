@@ -15,17 +15,21 @@ def main():
     p.add_argument('--dataset',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     args=p.parse_args();run=args.run
-    info=json.loads((run/'run.json').read_text())
-    test=json.loads((run/'test.json').read_text())
-    metrics=[json.loads(line) for line in (run/'metrics.jsonl').read_text().splitlines()]
-    verification=json.loads((args.dataset/'verification.json').read_text())
+    info=json.loads((run/'run.json').read_text(encoding='utf-8'))
+    test=json.loads((run/'test.json').read_text(encoding='utf-8'))
+    metrics=[json.loads(line) for line in (run/'metrics.jsonl').read_text(encoding='utf-8').splitlines()]
+    verification=json.loads((args.dataset/'verification.json').read_text(encoding='utf-8'))
     selected=min(metrics,key=lambda r:r['validation_loss'])
-    assert info['status']=='training_completed' and verification['status']=='passed'
-    assert test['checkpoint_epoch']==selected['epoch']
-    assert test['checkpoint_sha256']==hashlib.sha256((run/'best.pt').read_bytes()).hexdigest()
-    assert len(metrics)==info['completed_epochs']
-    assert test['dataset_fingerprint']==verification['manifests_sha256']
-    tracking=json.loads((run/'tracking-live/wandb_run.json').read_text()) if (run/'tracking-live/wandb_run.json').exists() else {}
+    if (
+        info['status']!='training_completed'
+        or verification['status']!='passed'
+        or test['checkpoint_epoch']!=selected['epoch']
+        or test['checkpoint_sha256']!=hashlib.sha256((run/'best.pt').read_bytes()).hexdigest()
+        or len(metrics)!=info['completed_epochs']
+        or test['dataset_fingerprint']!=verification['manifests_sha256']
+    ):
+        raise ValueError('Training run or verification integrity check failed')
+    tracking=json.loads((run/'tracking-live/wandb_run.json').read_text(encoding='utf-8')) if (run/'tracking-live/wandb_run.json').exists() else {}
     labels={'footsteps':'脚步','vehicle':'车辆','gunfire':'枪声'}
     epoch=selected['epoch']+1
     lines=['# v5.3 轻量数据训练结果','',
@@ -65,7 +69,9 @@ def main():
         '这是轻量合成基线。测试保留了未参与训练的 Snow 脚步、Kar98k 枪声和 Minibus/Sedan 车声家族；少量家族不能代表全部游戏声源。轮胎辅助录音不足以覆盖三个独立完整分区，缺失层省略，详见生成规范。',
         '距离尚未实录标定；没有真实游戏录音、跨系统音量/声卡验证，也未实现实际遮挡、混响及完整客户端声学。这一轮结果不证明实战已可用。','']
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.output.write_text('\n'.join(lines),encoding='utf-8')
+    tmp_out=args.output.with_suffix(args.output.suffix+'.tmp')
+    tmp_out.write_text('\n'.join(lines),encoding='utf-8')
+    tmp_out.replace(args.output)
     print(json.dumps(dict(status='report_written',path=str(args.output),epochs=info['completed_epochs'],best_epoch=epoch)),flush=True)
 
 

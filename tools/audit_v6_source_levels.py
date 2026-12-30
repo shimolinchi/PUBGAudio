@@ -13,9 +13,9 @@ from footstep_acoustics import gain_at_distance
 
 def main():
     root = Path('datasets/sources-v5_3-final')
-    sources = json.loads((root/'sources.json').read_text())['sources']
-    cfg = json.loads(Path('configs/generation_v6.json').read_text())
-    spec = json.loads(Path('configs/dataset_v6_24h.json').read_text())
+    sources = json.loads((root/'sources.json').read_text(encoding='utf-8'))['sources']
+    cfg = json.loads(Path('configs/generation_v6.json').read_text(encoding='utf-8'))
+    spec = json.loads(Path('configs/dataset_v6_24h.json').read_text(encoding='utf-8'))
     stats = defaultdict(list)
     for source in sources:
         if source['source_group_id'] not in spec['source_groups']:
@@ -45,7 +45,9 @@ def main():
         footstep_gain_by_gait={g:dict(zip(map(str,distance),map(float,gain_at_distance(np.array(distance),cfg['footstep_acoustics'],g))))
                                for g in spec['included_gaits']},
         scope='Dry-source RMS/peak and analytical footstep amplitude only; no claim of mixed-event loudness or calibrated game metres')
-    Path('outputs/reports/source_level_audit_v6_20260908.json').write_text(json.dumps(result,indent=2)+'\n')
+    out_path = Path('outputs/reports/source_level_audit_v6_20260908.json')
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(result,indent=2)+'\n', encoding='utf-8')
     print(json.dumps(result),flush=True)
 
 

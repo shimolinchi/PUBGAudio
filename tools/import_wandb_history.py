@@ -2,7 +2,9 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from pubg_audio.tracking import start_run,log_epoch,log_evaluation
 
 
@@ -61,7 +63,10 @@ def main():
             sanity.finish(exit_code=1); raise
         sanity.finish()
     result=dict(status='uploaded' if args.mode=='online' else 'offline_prepared',training_url=training_url,sanity_url=sanity_url)
-    marker.write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+    marker.parent.mkdir(parents=True,exist_ok=True)
+    tmp_marker=marker.with_suffix('.json.tmp')
+    tmp_marker.write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+    tmp_marker.replace(marker)
     print(json.dumps(result),flush=True)
 
 

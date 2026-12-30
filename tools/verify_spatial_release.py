@@ -16,7 +16,7 @@ def main():
     assert cfg['light_release']['split_protocol']=='known_assets_new_scenes'
     seen={};report={}
     for split in ['train','validation','test']:
-        rows=[json.loads(l) for l in (root/f'manifest_{split}.jsonl').read_text().splitlines()]
+        rows=[json.loads(l) for l in (root/f'manifest_{split}.jsonl').read_text(encoding='utf-8').splitlines()]
         groups=Counter();directions=defaultdict(lambda:np.zeros(4,dtype=np.int64))
         audible=Counter();loc=Counter();patterns=Counter();auto_shots=Counter();max_foot=0.
         for index,row in enumerate(rows):
@@ -84,7 +84,10 @@ def main():
         training_external_types_cover_four_quadrants=not args.pilot,
         scope='v6 acoustic, semantic and firing gates; frame counts are correlated and units are not calibrated game metres',
         splits=report)
-    (root/'coverage_verification.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    out_path=root/'coverage_verification.json'
+    tmp_out=out_path.with_suffix('.json.tmp')
+    tmp_out.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    tmp_out.replace(out_path)
     print(json.dumps({k:v for k,v in result.items() if k!='splits'}),flush=True)
 
 
