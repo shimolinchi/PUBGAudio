@@ -13,6 +13,12 @@
 - 新版run_spatial_training.py对带策略的数据冻结校准器及helper，主导出model_localization.pt之后自动产presence_calibration.json，并带--calibration做CPU检查；支持120/240秒，不再固定1200帧。仅主模型自动校准，其他导出另校准；现有旧冻结v6运行不追溯生效。校准只拟合存在概率、不改骨干/损失/门限/选轮，也不代表实战验收。
 - 71相关测试通过，流水线模拟训练/导出、校准使用测试夹具；当前冻结源码/配置/清单及旧数据策略不变。报告outputs/reports/confidence_generation_policy_20260908.json。真实模型概率仍未拟合；下一次生成等用户指令。详细规则docs/confidence.md。
 
+## Ubuntu服务器素材迁移（2026-09-09）
+- 用户希望在Ubuntu服务器生成/训练，确认支持SSH；已询问主机/端口/用户名/目标PUBGAudio目录，尚未收到，未连接或上传。优先SSH/SFTP直传，无需GitHub存素材或安装PUBG。代码同步已完成：子模块693b85b、主仓库cd2d044。
+- v6.1使用682原声WAV约95.62MiB；完整库815个WAV147.82MiB（原目录193.47MiB含不需要的WEM），sources.json1.01MiB、HRIR约.22MiB；原训练集19.312GiB无需先传。生成器只读相对wav_file，均正斜线兼容Linux；绝对来源记录不参与加载。
+- 已在outputs/source-transfer-20260909准备sources-data-20260909.zip，106254770bytes/101.33MiB；SHA256 f1ce887a2081f8cd47e3ed5013d7aa87a3f703b70e5d6f39baa5bf5462bc74c8。包含815WAV+sources.json+HRIR，保留datasets路径，附逐文件SHA、verify_pubg_sources.py、中文说明、外部.sha256。所有817素材文件及ZIPCRC/SHA核验通过；本地包未上传，未生成新场景或启动训练。build_bundle.py在同目录，仅本地忽略产物。
+- 服务器解压到PUBGAudio根目录（unzip -n避免覆盖），校验后再按用户指令生成；依赖/跨平台位级重放未实测。Git普通单文件100MiB上限，Release可另放大附件；若以后需要下载链接，私有存储另选，未授权公开发布原声。
+
 ## F040：置信度接口已实现，实际校准未拟合
 - 当前外部 activity_vector_norm 是可大于1的模长；self_probabilities 是BCE训练后的未校准sigmoid，均非已验证正确概率。已解释正确0/1标签不等于模型能辨认全部声音；无需另标置信度，验证标签拟合分数→存在比例，固定输入输出确定，不代表随机猜测。详见docs/confidence.md原理段。
 - src/pubg_audio/confidence.py + predict.py 新增每帧/每类 external_class_predictions/self_class_predictions：presence_score、score_kind、presence_probability、probability_status。未校准/样本不足概率 null；外部同类取三个轨道最大分数，不累计 ADPIT 重复槽。多类可重叠；external 非敌友判断。13类论文模型使用通用类名。
@@ -51,3 +57,15 @@
 - 轻量版仅站立walk/run/sprint、车/枪+self/少量碰撞，无天气/飞机/身体动作/投掷/C4/损伤链。完整试听 outputs/body-action-preview-20260907-v5_3-final/试听与轨迹.html（8769，10段480s/815源），未做素材隔离，不混训练，人工反馈未填。
 - 完整版前向投掷绑定出手yaw；自然视角90%，小晃/观察/大转60/18/22%，车加速2.5/巡航.6/减速1/刹车.5/滑车.2。只有水平转头，无玩家平移/俯仰。
 - 未做实录标定、实时采集/跨音量声卡矩阵、完整RTPC/REV/遮挡混响多普勒、因果/长上下文；WASAPI默认pre-volume仍受上游游戏/会话增益/DSP影响。31类未全接入，暴风雪无唯一解码，C4节拍/燃烧10s待标定。
+
+- 2026-09-11三个GitHub项目静态核查：Pubg-Audio-Sound的100PNG仅5个唯一blob且train/test完全跨组重复；shoot-navigator为ILD+鼠标相关启发式，有浮点列表按二元组解包缺陷、无学习置信度/距离；whale当前.py实为workflow YAML。报告modules/PUBGAudio/outputs/reports/github_audio_review_20260911.md。未执行第三方程序、改模型、生成或训练；待确认差效果是实录或合成。建议先实录验收和同PCM离线/实时一致性，再实测空间渲染和微调，不能认定加大网络可解决。
+- 最终v6定位epoch371的test诊断（1440个5s窗）外部脚步/车/枪F1=.7755/.9584/.8707，召回=.7008/.9687/.8350；条件角MAE=6.70/5.18/5.81°，有效1851/7542/3995帧。仅同原声库合成场景，非实战证明；epoch50近零脚步仅历史诊断。
+
+- 数据补查：第一个仅README说明10秒实录→mel图→XML框，缺录音/转谱脚本及独立原始音频；TFRecord脚本仅打包，增强是水平翻图/裁图，无空间合成。第二个直接48kHz双耳loopback且无训练集，第三个无算法/数据。未改变生成器。
+- 用户反馈单方向枪声显示大量枪声并混车/脚步。核查predict.py每100ms无门限输出全部3槽×3类raw_external_tracks，明确未去重；losses.py单源复制3槽，评估按类max/空间去重，与直接绘制raw不同。故不能直接认定全为数据问题，待用户提供具体显示程序/页面核查消费端。未改代码/生成/训练。
+- 用户补充实战可视化接模型后，枪声方向周围四散枪/脚步/车，本人走路换弹也触发判定；尚缺可视化路径。后续分开测原始分数过滤/同类ADPIT去重与高分跨类误报、自他误报；不可仅凭重叠方向跨类压制。现有评估阈值.5、同类15度去重，raw导出无过滤；低模长向量角度不应显示。建议换弹/切枪等有效负例（目标类0且mask1）与纯枪+本人动作实录回放，勿将真实混声强制互斥。未修改代码或训练。
+- 2026-09-11核查用户四类干扰：v6冻结815源清单没有换弹/人物弹击/子弹材质命中/弹道crack专门源。客户端catalog有Weapons_Reload下264名称匹配（含拔插弹匣/上膛，并非264完整换弹）、Damage_Bullet_Common、Impact_LargeBullet_Concrete及Bullet_Crack_1/2；只验证命名目录，尚未提取试听/接训练。广义reload813匹配含共享handling，不应当独立枪型计数。四类应按事件语义核验，枪口/弹着/掠过位置不可混标。
+- 数据口径复核：当前v6可用682源=脚步206+枪370+车辆本体76+碰撞30；3目标类×self/external，碰撞额外干扰/车辆相关。完整已准备池815文件，40个role枚举、88组；role含local/remote/FPP/动作阶段，不等于40独立语义类别。客户端10222媒体ID也不等于类别。
+- 2026-09-20服务器传输完成：广州GZ_Pro5000_00(<ssh-host>)，<ssh-user>，<remote-ws>。按用户要求完整客户端sound.pak替换原815WAV ZIP，命名sources-data-20260920.pak（不含PUBG、使用当日日期），3019728481字节=3.02GB/2.81GiB，SHA256=74defcdb7025e76b5a98067f7ca46357df36a9ad7f70682c45a1b6ba1fff03e0，远端sha256sum -c为OK。同目录有.pak.sha256(LF)及更新README；旧sources-data-20260909.zip和.sha256核验后删除，本地101.33MiB/815WAV旧ZIP保留。PAK是原始容器，不能直接输入现有生成器，尚未提取WAV/清单/部署HRIR、生成或训练。记录outputs/source-transfer-20260920/verification.json；原上传记录已标被替换。
+- 2026-10-14用户授权清除服务器音频数据，已完成并复查7目标不存在：<remote-ws>/PUBGAudio/datasets下spatial-v6_1-30h-20260920、两个对应cache目录、sources-v5_3-final；ws下sources-data-20260920.pak、.sha256及旧README。文件逻辑大小合30.923GiB(非共享盘df净变化)。清理前归档15个清单/配置/校验文件，593KiB，远端outputs/data-cleanup-20261014/dataset-provenance.tar.gz与cleanup.json，本地outputs/server-data-cleanup-20261014同份且哈希一致。保留代码、outputs训练记录、registry、hrir、tools及所有本机数据。训练节点gz06无相关进程，10/12已有停止回执；未宣称训练完成。原720段29h52m服务器数据已删除，旧“仍在”盘点不代表当前状态。
+- 2026-12-04用户授权删除此前全部脚步/混合音频生成数据，本地盘点41目标13699文件约39.567GiB（旧v3、v6/预检/特征缓存、试听/压缩副本）；sources/HRIR/原素材/模型保留，9648文件哈希在outputs/generated-audio-cleanup-20261204/plan.json。先归档生成记录generation-records.zip 13.89MiB并校验。批量PowerShell递归删除被自动审批策略拒绝，未绕过、未删除，复查41目标全部仍在；result.json记录blocked。用户再次确认后同工具仍被策略拒绝；准备cleanup-approved.ps1供用户手动运行，语法通过但未执行，不能报告已清理。服务器旧数据10/14已删除的凭据仍在，未重新连服务器。当前本机v3/v6数据仍存在，不能按旧退休记录推断已清空。

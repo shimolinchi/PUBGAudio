@@ -361,9 +361,9 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     identity = dict(config=cfg, source_manifest_sha256=old.sha_file(args.sources / 'sources.json'),
         source_root=str(args.sources), hrir_file=str(args.hrir), hrir_sha256=old.sha_file(args.hrir),
-        generator_sha256=old.sha_file(Path(__file__)), core_sha256=old.sha_file(Path(motion.__file__)),
-        shared_v2_core_sha256=old.sha_file(Path(motion.base.__file__)),
-        shared_v1_sha256=old.sha_file(Path(old.__file__)), python=sys.version.split()[0], numpy=np.__version__)
+        generator_sha256=old.sha_file(globals().get('_PUBG_AUDIO_SOURCE_FILE', __file__)), core_sha256=old.sha_file(old.source_file(motion)),
+        shared_v2_core_sha256=old.sha_file(old.source_file(motion.base)),
+        shared_v1_sha256=old.sha_file(old.source_file(old)), python=sys.version.split()[0], numpy=np.__version__)
     target = args.output / 'generation_identity.json'
     if target.exists() and json.loads(target.read_text(encoding='utf-8')) != identity:
         raise ValueError('Changed generation identity; use a new output directory')

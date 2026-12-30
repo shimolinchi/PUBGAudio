@@ -40,6 +40,11 @@ def sha_file(path):
     return h.hexdigest()
 
 
+def source_file(module):
+    """Actual implementation for both standalone and legacy compatibility tools."""
+    return Path(getattr(module, '_PUBG_AUDIO_SOURCE_FILE', module.__file__))
+
+
 def save_json(path, value):
     Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
@@ -444,7 +449,7 @@ def main():
     sources = source_manifest['sources']
     args.output.mkdir(parents=True, exist_ok=True)
     identity = dict(config=cfg, sources_manifest_sha256=sha_file(args.sources / 'sources.json'),
-                    generator_sha256=sha_file(Path(__file__)), hrir_sha256=sha_file(args.hrir),
+                    generator_sha256=sha_file(globals().get('_PUBG_AUDIO_SOURCE_FILE', __file__)), hrir_sha256=sha_file(args.hrir),
                     python_version=sys.version.split()[0], numpy_version=np.__version__)
     identity_path = args.output / 'generation_identity.json'
     if identity_path.exists() and json.loads(identity_path.read_text(encoding='utf-8')) != identity:
