@@ -12,7 +12,12 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 def read(path):return json.loads(path.read_text(encoding='utf-8'))
 
 
-def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+def digest(path):
+    h=hashlib.sha256()
+    with Path(path).open('rb') as f:
+        while chunk:=f.read(1048576):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def main():

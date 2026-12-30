@@ -6,6 +6,14 @@ from pathlib import Path
 import torch
 
 
+def _sha256_file(path):
+    h=hashlib.sha256()
+    with Path(path).open('rb') as f:
+        while chunk:=f.read(1048576):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--checkpoint',type=Path,required=True)
@@ -19,7 +27,7 @@ def main():
     for key in ['selection_metric','validation_loss_at_checkpoint','validation_external_macro_f1_at_checkpoint','validation_localization_macro_f1_at_checkpoint']:
         if key in saved:result[key]=saved[key]
     result.update(format='PUBGAudio-inference-v1',
-        training_checkpoint_sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest(),
+        training_checkpoint_sha256=_sha256_file(args.checkpoint),
         input_context_seconds=5.,output_hop_seconds=.1,noncausal=True,
         external_classes=['footsteps','vehicle','gunfire'],self_classes=['footsteps','vehicle','gunfire'],
         distance_units='uncalibrated synthetic units',real_game_accuracy_not_evaluated=True)
@@ -33,7 +41,7 @@ def main():
         torch.testing.assert_close(reloaded['normalizer'][key],saved['normalizer'][key],rtol=0,atol=0)
     tmp_output.replace(args.output)
     print(json.dumps(dict(status='exported_and_verified',output=str(args.output),bytes=args.output.stat().st_size,
-        sha256=hashlib.sha256(args.output.read_bytes()).hexdigest(),checkpoint_epoch=saved['epoch']+1)),flush=True)
+        sha256=_sha256_file(args.output),checkpoint_epoch=saved['epoch']+1)),flush=True)
 
 
 if __name__=='__main__':main()

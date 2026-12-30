@@ -18,6 +18,14 @@ from pubg_audio.model import ModelConfig, PaperSELD
 CLASSES = ('footsteps', 'vehicle', 'gunfire')
 
 
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with Path(path).open('rb') as f:
+        while chunk := f.read(1048576):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def circular_error(a, b):
     return np.abs((a - b + 180) % 360 - 180)
 
@@ -59,7 +67,7 @@ def main():
     args = p.parse_args()
     torch.set_num_threads(4)
     saved = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
-    fingerprints = {s: hashlib.sha256((args.dataset / f'manifest_{s}.jsonl').read_bytes()).hexdigest()
+    fingerprints = {s: _sha256_file(args.dataset / f'manifest_{s}.jsonl')
                     for s in ['train', 'validation', 'test']}
     if fingerprints != saved['dataset_fingerprint']:
         raise ValueError('Dataset manifests differ from checkpoint')
@@ -68,7 +76,7 @@ def main():
     model.load_state_dict(saved['model'])
     normalizer = FeatureNormalizer(**saved['normalizer'])
     report = dict(checkpoint_epoch_zero_based=saved['epoch'], checkpoint_epoch_one_based=saved['epoch']+1,
-        checkpoint_sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest(),
+        checkpoint_sha256=_sha256_file(args.checkpoint),
         dataset_fingerprint=fingerprints, threshold=.5,
         scope='Post-hoc frozen-model diagnosis; existing test has been inspected. No tuning, fitting or checkpoint selection.',
         eligibility='Valid, detected, exactly one external source of this class; other classes or self may overlap. Highest xyz-norm track, never truth-based track selection.',

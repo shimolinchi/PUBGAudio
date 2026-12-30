@@ -9,6 +9,14 @@ def percent(value):return '—' if value is None else f'{value*100:.2f}%'
 def number(value):return '—' if value is None else f'{value:.2f}'
 
 
+def _sha256_file(path):
+    h=hashlib.sha256()
+    with Path(path).open('rb') as f:
+        while chunk:=f.read(1048576):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run',type=Path,required=True)
@@ -24,7 +32,7 @@ def main():
         info['status']!='training_completed'
         or verification['status']!='passed'
         or test['checkpoint_epoch']!=selected['epoch']
-        or test['checkpoint_sha256']!=hashlib.sha256((run/'best.pt').read_bytes()).hexdigest()
+        or test['checkpoint_sha256']!=_sha256_file(run/'best.pt')
         or len(metrics)!=info['completed_epochs']
         or test['dataset_fingerprint']!=verification['manifests_sha256']
     ):
