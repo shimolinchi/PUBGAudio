@@ -107,12 +107,22 @@ def presence_predictions(scores, role, calibration=None):
     kind='vector_norm' if role=='external' else 'sigmoid' if role=='self' else None
     values=transform(scores,kind)
     if values.ndim != 1: raise ValueError('Expected one score per class')
-    if calibration is not None and len(values) != len(CLASSES):
+    n_cls=len(values)
+    use_std_names=(n_cls == len(CLASSES))
+    if calibration is None:
+        return [
+            dict(class_index=cls, class_name=CLASSES[cls] if use_std_names else f'class_{cls}',
+                 presence_score=float(score), score_kind=kind,
+                 presence_probability=None, probability_status='not_calibrated')
+            for cls, score in enumerate(scores)
+        ]
+    if not use_std_names:
         raise ValueError('Calibration class count mismatch')
+    fits=calibration['fits'][role]
     result=[]
     for cls,score in enumerate(scores):
-        name=CLASSES[cls] if len(values)==len(CLASSES) else f'class_{cls}'
-        fit=calibration['fits'][role].get(name) if calibration else None
+        name=CLASSES[cls]
+        fit=fits.get(name)
         p=probability([score],fit) if fit is not None else None
         result.append(dict(class_index=cls,class_name=name,presence_score=float(score),score_kind=kind,
             presence_probability=float(p[0]) if p is not None else None,

@@ -169,16 +169,17 @@ def main():
             val_loss,val_steps=run_epoch(model,val_loader,args.device,None,1 if args.smoke else None,diagnostics,cfg.get('loss'))
             improved=val_loss<best
             best=min(best,val_loss); stale=0 if improved else stale+1
-            detection=external_macro_f1(diagnostics.report())
+            val_report=diagnostics.report()
+            detection=external_macro_f1(val_report)
             detection_improved=detection is not None and detection>best_detection
             if detection_improved:
                 best_detection,best_detection_epoch=detection,epoch
-            localization=diagnostics.report().get('localization_macro_f1')
+            localization=val_report.get('localization_macro_f1')
             localization_improved=localization is not None and localization>best_localization
             if localization_improved:best_localization,best_localization_epoch=localization,epoch
             record=dict(epoch=epoch,train_loss=train_loss,validation_loss=val_loss,train_batches=steps,
                         validation_batches=val_steps,smoke_only=args.smoke,elapsed_seconds=round(time.monotonic()-started,3),
-                        validation_diagnostics=diagnostics.report(),validation_external_macro_f1=detection,
+                        validation_diagnostics=val_report,validation_external_macro_f1=detection,
                         validation_localization_macro_f1=localization,
                         learning_rate=optimizer.param_groups[0]['lr'])
             with (args.output/'metrics.jsonl').open('a',encoding='utf-8') as f:
@@ -199,7 +200,7 @@ def main():
             if cfg.get('save_localization_checkpoint',False) and localization_improved:
                 _atomic_save(dict(state,selection_metric='validation_localization_macro_f1'),args.output/'best_localization.pt')
             console={k:v for k,v in record.items() if k!='validation_diagnostics'}
-            console['validation_f1']={role:{cls:row['f1'] for cls,row in diagnostics.report()[role]['per_class'].items()}
+            console['validation_f1']={role:{cls:row['f1'] for cls,row in val_report[role]['per_class'].items()}
                                       for role in ['external','self']}
             print(json.dumps(console),flush=True)
             if tracker is not None:

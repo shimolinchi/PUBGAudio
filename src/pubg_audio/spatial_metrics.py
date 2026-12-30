@@ -26,18 +26,24 @@ class SpatialFrameMetrics:
         loc = batch.get('localization_mask')
         loc = loc.numpy() if loc is not None else np.linalg.norm(target[...,:3],axis=-1)>0
         scores = np.linalg.norm(raw[...,:3],axis=-1)
+        scores_max = scores.max(axis=2)
+        pred_angles_all = np.degrees(np.arctan2(raw[...,0], raw[...,1]))
+        true_angles_all = np.degrees(np.arctan2(target[...,0], target[...,1]))
         for cls in range(3):
-            for b,t in np.argwhere(valid[...,cls] & ((counts[...,cls]>0) | (scores[...,cls].max(axis=2)>=self.threshold))):
+            active_frames = np.argwhere(valid[...,cls] & ((counts[...,cls]>0) | (scores_max[...,cls]>=self.threshold)))
+            for b,t in active_frames:
                 n = int(counts[b,t,cls])
                 if n and not np.all(loc[b,t,:n,cls]>0):
                     self.ignored[cls] += 1
                     continue
-                truth = np.degrees(np.arctan2(target[b,t,:n,cls,0],target[b,t,:n,cls,1]))
-                candidates = sorted(np.flatnonzero(scores[b,t,:,cls]>=self.threshold),
-                                    key=lambda i: -scores[b,t,i,cls])
+                truth = true_angles_all[b,t,:n,cls]
+                slot_scores = scores[b,t,:,cls]
+                candidates = sorted(np.flatnonzero(slot_scores>=self.threshold),
+                                    key=lambda i: -slot_scores[i])
                 angles = []
+                slot_angles = pred_angles_all[b,t,:,cls]
                 for slot in candidates:
-                    angle = np.degrees(np.arctan2(raw[b,t,slot,cls,0],raw[b,t,slot,cls,1]))
+                    angle = float(slot_angles[slot])
                     if all(abs((angle-a+180)%360-180)>self.duplicate for a in angles):
                         angles.append(angle)
                 matched = 0
