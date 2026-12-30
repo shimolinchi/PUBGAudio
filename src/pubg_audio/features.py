@@ -11,6 +11,8 @@ import torch
 
 SAMPLE_RATE = 24000
 WINDOW, HOP, FFT = 960, 480, 1024
+_HAMMING_WINDOW = torch.hamming_window(WINDOW, periodic=True)
+_HAMMING_SUM = _HAMMING_WINDOW.sum()
 
 
 def extract(stereo: np.ndarray, sample_rate: int) -> torch.Tensor:
@@ -25,9 +27,8 @@ def extract(stereo: np.ndarray, sample_rate: int) -> torch.Tensor:
     needed = (count - 1) * HOP + WINDOW
     wave = torch.nn.functional.pad(wave, (0, max(0, needed - wave.shape[-1])))
     frames = wave.unfold(-1, WINDOW, HOP)
-    window = torch.hamming_window(WINDOW, periodic=True)
-    spectrum = torch.fft.rfft(frames * window, n=FFT)[..., 1:]
-    mag = spectrum.abs() / window.sum()
+    spectrum = torch.fft.rfft(frames * _HAMMING_WINDOW, n=FFT)[..., 1:]
+    mag = spectrum.abs() / _HAMMING_SUM
     left, right = mag[0], mag[1]
     mean_mag = (left + right) * .5
     ild = 20 * torch.log10((left + 1e-8) / (right + 1e-8))

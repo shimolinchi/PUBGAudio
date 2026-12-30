@@ -12,8 +12,8 @@ import re
 
 class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
-        origin=f'http://127.0.0.1:{self.server.server_port}'
-        if self.path!='/feedback/export' or self.headers.get('Origin')!=origin or self.headers.get('Content-Type','').split(';')[0]!='application/json':
+        allowed_origins={f'http://127.0.0.1:{self.server.server_port}',f'http://localhost:{self.server.server_port}'}
+        if self.path!='/feedback/export' or self.headers.get('Origin') not in allowed_origins or self.headers.get('Content-Type','').split(';')[0]!='application/json':
             self.send_error(403);return
         try:
             length=int(self.headers.get('Content-Length','0'))
@@ -30,7 +30,7 @@ class Handler(SimpleHTTPRequestHandler):
         writer.writerow(['样本','自然程度','方向','备注'])
         for row in rows:
             values=[row.get(k,'') for k in ['id','natural','direction','notes']]
-            writer.writerow(["'"+v if v.startswith(('=','+','-','@','\t')) else v for v in values])
+            writer.writerow(["'"+v if v.startswith(('=','+','-','@','\t','\r','\n')) else v for v in values])
         (destination/name).write_text(output.getvalue(),encoding='utf-8-sig',newline='')
         payload=json.dumps(dict(url='feedback/'+name,file='feedback/'+name)).encode('utf-8')
         self.send_response(201);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload)

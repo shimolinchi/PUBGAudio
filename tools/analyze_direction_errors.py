@@ -67,7 +67,8 @@ def main():
         yaw_rule='Absolute unwrapped listener yaw rate at bin midpoint; observational subsets, not controlled comparisons.',
         splits={})
     for split in ['validation', 'test']:
-        dataset = SyntheticScenes(args.dataset, split, normalizer=normalizer)
+        dataset = SyntheticScenes(args.dataset, split,
+            distance_scale=saved['config'].get('distance_scale', 100.), normalizer=normalizer)
         views = {}
         for row in dataset.rows:
             scene = json.loads((args.dataset / row['recipe_file']).read_text(encoding='utf-8'))
@@ -83,6 +84,8 @@ def main():
                 confidence, index = scores.max(dim=2)
                 chosen = raw.gather(2, index[:, :, None, :, None].expand(-1, -1, 1, -1, 4)).squeeze(2)
                 eligible = (confidence >= .5) & (batch['counts'] == 1) & (batch['mask'] > 0)
+                if 'localization_mask' in batch:
+                    eligible &= batch['localization_mask'][:, :, 0, :] > 0
                 for cls, name in enumerate(CLASSES):
                     for b, f in torch.nonzero(eligible[..., cls]).tolist():
                         pred = chosen[b, f, cls, :3].numpy().astype(float)
@@ -123,7 +126,7 @@ def main():
         report['splits'][split] = summary
     reference = json.loads(args.reference_test.read_text(encoding='utf-8'))
     assert reference['checkpoint_epoch'] == saved['epoch']
-    assert reference['checkpoint_sha256'] == saved['training_checkpoint_sha256']
+    assert reference['checkpoint_sha256'] == saved.get('training_checkpoint_sha256', report['checkpoint_sha256'])
     for name in CLASSES:
         expected = reference['diagnostics']['external']['per_class'][name]['conditional_localization']
         actual = report['splits']['test'][name]['overall']

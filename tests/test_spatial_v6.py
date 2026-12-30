@@ -11,17 +11,27 @@ from pubg_audio.evaluate import FrameDiagnostics
 from pubg_audio.dataset import aligned_targets
 from pubg_audio.augmentation import full_target_plan, crop_targets, mirror_item
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/synthesis'))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools/synthesis'))
 from air_absorption import air_kernel
 from causal_scene import Planner
 from generate_light_dataset import configuration, source_partitions
 from footstep_acoustics import gain_at_distance
 
 
+def release_cfg():
+    spec=json.loads((ROOT/'configs/dataset_v6_24h.json').read_text(encoding='utf-8'))
+    return spec,configuration(spec)
+
+
 def release():
-    spec=json.loads(Path('configs/dataset_v6_24h.json').read_text())
-    cfg=configuration(spec)
-    sources=json.loads(Path('datasets/sources-v5_3-final/sources.json').read_text())['sources']
+    spec,cfg=release_cfg()
+    local_manifest=ROOT/'datasets/sources-v5_3-final/sources.json'
+    registry_manifest=ROOT/'datasets/registry/spatial_v6_24h_20260908/source_manifest.json'
+    manifest_path=local_manifest if local_manifest.exists() else registry_manifest
+    if not manifest_path.exists():
+        pytest.skip('Local game sources and frozen source manifest not distributed')
+    sources=json.loads(manifest_path.read_text(encoding='utf-8'))['sources']
     return cfg,source_partitions(sources,spec)
 
 
@@ -76,7 +86,7 @@ def test_spatial_metric_deduplicates_and_matches_two_sources_and_ignores_ambiguo
 
 
 def test_air_filter_preserves_common_delay_and_attenuates_smoothly():
-    cfg,_=release();s=cfg['air_absorption']
+    _,cfg=release_cfg();s=cfg['air_absorption']
     near,far=air_kernel(1,s),air_kernel(150,s)
     assert np.argmax(abs(near))==64
     np.testing.assert_allclose(far,far[::-1],atol=1e-7)

@@ -43,10 +43,13 @@ class SpatialFrameMetrics:
                 matched = 0
                 if n and angles:
                     errors = self.errors(np.asarray(angles),truth)
-                    # Penalize invalid edges first so assignment maximizes the
-                    # number of valid matches, then minimizes their angle error.
-                    i,j = linear_sum_assignment(errors + (errors>self.tolerance)*1000.)
-                    matched = int((errors[i,j]<=self.tolerance).sum())
+                    if n == 1 or len(angles) == 1:
+                        matched = int(errors.min() <= self.tolerance)
+                    else:
+                        # Penalize invalid edges first so assignment maximizes the
+                        # number of valid matches, then minimizes their angle error.
+                        i,j = linear_sum_assignment(errors + (errors>self.tolerance)*1000.)
+                        matched = int((errors[i,j]<=self.tolerance).sum())
                 self.counts[cls] += [matched,len(angles)-matched,n-matched]
 
     def report(self, cls):

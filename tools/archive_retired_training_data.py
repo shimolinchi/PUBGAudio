@@ -27,14 +27,19 @@ def digest(path):
     return value.hexdigest()
 
 
+def _is_reparse_or_link(path):
+    st = path.lstat()
+    return bool((getattr(st, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)) or path.is_symlink())
+
+
 def files_without_links(root):
-    if root.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+    if _is_reparse_or_link(root):
         raise ValueError(f'Reparse point: {root}')
     result = []
     for directory, dirs, files in os.walk(root, followlinks=False):
         for name in dirs+files:
             path = Path(directory)/name
-            if path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            if _is_reparse_or_link(path):
                 raise ValueError(f'Reparse point: {path}')
         result.extend(Path(directory)/name for name in files)
     return sorted(result)

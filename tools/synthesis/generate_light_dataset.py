@@ -21,6 +21,12 @@ from confidence_policy import validate_policy, split_scenes, write_plan
 
 STATE = {}
 SPLITS = ('train', 'validation', 'test')
+MODULE_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _module_path(p):
+    path = Path(p)
+    return path if path.is_absolute() or path.exists() else MODULE_ROOT / path
 
 
 def digest(path):
@@ -69,7 +75,7 @@ def source_partitions(sources, spec):
 
 
 def configuration(spec):
-    cfg = plan.config(spec['base_config'])
+    cfg = plan.config(_module_path(spec['base_config']))
     cfg.update(seed=spec['seed'], clip_seconds=spec['clip_seconds'],
                purpose='light training release with source and scene isolation',
                display_version='v5.3-light')
@@ -161,9 +167,9 @@ def generate(job):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--spec', type=Path, default=Path('configs/light_dataset_v5_3.json'))
-    p.add_argument('--sources', type=Path, default=Path('datasets/sources-v5_3-final'))
-    p.add_argument('--hrir', type=Path, default=Path('datasets/hrir/kemar-diffuse.zip'))
+    p.add_argument('--spec', type=Path, default=_module_path('configs/light_dataset_v5_3.json'))
+    p.add_argument('--sources', type=Path, default=_module_path('datasets/sources-v5_3-final'))
+    p.add_argument('--hrir', type=Path, default=_module_path('datasets/hrir/kemar-diffuse.zip'))
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--workers', type=int, default=2)
     p.add_argument('--plan-only', action='store_true')
@@ -173,9 +179,9 @@ def main():
     cfg = configuration(spec)
     manifest = json.loads((args.sources/'sources.json').read_text(encoding='utf-8'))
     pools = source_partitions(manifest['sources'], spec)
-    targets = json.loads(Path('configs/training_targets_v5.json').read_text(encoding='utf-8'))
+    targets = json.loads(_module_path('configs/training_targets_v5.json').read_text(encoding='utf-8'))
     if spec.get('confidence_policy_file'):
-        policy = json.loads(Path(spec['confidence_policy_file']).read_text(encoding='utf-8'))
+        policy = json.loads(_module_path(spec['confidence_policy_file']).read_text(encoding='utf-8'))
         validate_policy(policy)
         # Validate the scene budget before creating any dataset or audio files.
         split_scenes([dict(id=f'validation_{i:04d}') for i in range(spec['split_counts']['validation'])],
@@ -219,8 +225,8 @@ def main():
             initargs=(args.output, args.sources, args.hrir, cfg, pools, targets)) as executor:
         for result in executor.map(generate, pending):
             print(json.dumps(result), flush=True)
-    rows = [json.loads((args.output/'rows'/f'{s}_{i:04d}.json').read_text()) for s,i,_ in jobs]
-    stats = [json.loads((args.output/'rows'/f'{s}_{i:04d}.stats.json').read_text()) for s,i,_ in jobs]
+    rows = [json.loads((args.output/'rows'/f'{s}_{i:04d}.json').read_text(encoding='utf-8')) for s,i,_ in jobs]
+    stats = [json.loads((args.output/'rows'/f'{s}_{i:04d}.stats.json').read_text(encoding='utf-8')) for s,i,_ in jobs]
     for split in SPLITS:
         with (args.output/f'manifest_{split}.jsonl').open('w', encoding='utf-8') as f:
             for row in rows:

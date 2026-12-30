@@ -1,4 +1,5 @@
 """Load immutable WAV/NPZ scenes and aligned five-second training crops."""
+from collections import OrderedDict
 import json
 from pathlib import Path
 import wave
@@ -98,9 +99,23 @@ class SyntheticScenes(Dataset):
         self.seconds, self.classes, self.distance_scale = seconds, classes, distance_scale
         self.normalizer = normalizer
         self.items = [(i,float(start)) for i,r in enumerate(self.rows) for start in np.arange(0,r['duration_seconds']-seconds+1e-7,seconds)]
+        self._label_cache = OrderedDict()
 
     def __len__(self):
         return len(self.items)
+
+    def _load_labels(self, row):
+        sid = row['id']
+        cached = self._label_cache.get(sid)
+        if cached is not None:
+            self._label_cache.move_to_end(sid)
+            return cached
+        with np.load(self.root/row['label_file'],allow_pickle=False) as z:
+            labels = {k:z[k] for k in z.files}
+        self._label_cache[sid] = labels
+        if len(self._label_cache) > 4:
+            self._label_cache.popitem(last=False)
+        return labels
 
     def __getitem__(self, index):
         scene, start = self.items[index]
@@ -109,8 +124,7 @@ class SyntheticScenes(Dataset):
         features = extract(x,rate)
         if self.normalizer:
             features = self.normalizer(features)
-        with np.load(self.root/row['label_file'],allow_pickle=False) as z:
-            labels = {k:z[k] for k in z.files}
+        labels = self._load_labels(row)
         item = aligned_targets(labels,start,self.seconds,self.classes,self.distance_scale)
         item.update(features=features,scene_id=row['id'],start_seconds=start)
         return item

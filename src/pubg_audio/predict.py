@@ -26,13 +26,24 @@ def main():
     model=PaperSELD(config).eval(); model.load_state_dict(checkpoint['model'])
     normalize=FeatureNormalizer(**checkpoint['normalizer'])
     with wave.open(str(args.audio),'rb') as w:
-        seconds=w.getnframes()/w.getframerate()
-    if seconds<5 or abs(seconds/5-round(seconds/5))>1e-6:
-        raise ValueError('Use a whole number of five-second windows; tail padding is not implemented')
+        rate=w.getframerate()
+        nframes=w.getnframes()
+        seconds=nframes/rate
+        if seconds<5 or abs(seconds/5-round(seconds/5))>1e-6:
+            raise ValueError('Use a whole number of five-second windows; tail padding is not implemented')
+        if w.getnchannels()!=2 or w.getsampwidth()!=2:
+            raise ValueError('Dataset must be stereo PCM16')
+        n_windows=round(seconds/5)
+        crop_frames=round(5.*rate)
+        if n_windows*crop_frames>nframes:
+            raise ValueError('Crop exceeds recording')
+        raw_pcm=np.frombuffer(w.readframes(n_windows*crop_frames),dtype='<i2').reshape(n_windows,crop_frames,2)
+    distance_scale=checkpoint['config'].get('distance_scale',100.)
     frames=[]
     with torch.inference_mode():
-        for start in np.arange(0,seconds,5.):
-            audio,rate=read_crop(args.audio,float(start),5.)
+        for win_idx in range(n_windows):
+            start=win_idx*5.
+            audio=raw_pcm[win_idx].astype(np.float32)/32768
             out=model(normalize(extract(audio,rate))[None])
             raw=out['accddoa'][0].numpy() if 'accddoa' in out else np.concatenate([
                 out['accdoa'][0].numpy(),out['distance'][0].numpy()[...,None]],axis=-1)[:,None]
@@ -44,10 +55,10 @@ def main():
                         activity=float(np.linalg.norm(value[:3]))
                         predictions.append(dict(slot=slot,class_index=cls,activity_vector_norm=activity,
                             azimuth_degrees=math.degrees(math.atan2(float(value[0]),float(value[1])))%360,
-                            distance_units=float(value[3])*checkpoint['config'].get('distance_scale',100.),
+                            distance_units=float(value[3])*distance_scale,
                             raw_xyzd=value.tolist(),direction_confidence=None,distance_confidence=None))
                 scores=np.linalg.norm(tracks[...,:3],axis=-1).max(axis=0)
-                frames.append(dict(start_seconds=round(float(start)+i*.1,4),raw_external_tracks=predictions,
+                frames.append(dict(start_seconds=round(start+i*.1,4),raw_external_tracks=predictions,
                     self_probabilities=own[i],
                     external_class_predictions=presence_predictions(scores,'external',calibration),
                     self_class_predictions=presence_predictions(own[i],'self',calibration)))

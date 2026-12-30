@@ -31,10 +31,10 @@ def fake_sources():
 
 
 def test_config_preparation_is_reproducible_and_retains_acoustics(cfg):
-    base=json.loads((ROOT/'configs/generation_v6.json').read_text())
+    base=json.loads((ROOT/'configs/generation_v6.json').read_text(encoding='utf-8'))
     generated,spec=build()
-    assert generated==json.loads((ROOT/'configs/generation_v6_1.json').read_text())
-    assert spec==json.loads((ROOT/'configs/dataset_v6_1.json').read_text())
+    assert generated==json.loads((ROOT/'configs/generation_v6_1.json').read_text(encoding='utf-8'))
+    assert spec==json.loads((ROOT/'configs/dataset_v6_1.json').read_text(encoding='utf-8'))
     for key in ['audio','footstep_acoustics','air_absorption','gunfire']:
         assert cfg[key]==base[key]
     assert cfg['spawn_probability_per_eligible_step']['low']['footsteps']==pytest.approx(.008)
@@ -155,8 +155,8 @@ def test_later_vehicle_removes_whole_foot_actor_and_keeps_label_order(cfg,monkey
 def test_old_v6_planning_is_unchanged():
     root=ROOT/'datasets/spatial-v6-24h-20260908'
     if not (root/'recipes/train_0001.json').exists():pytest.skip('Local v6 archive is not distributed')
-    cfg=json.loads((root/'config.json').read_text())
-    source=json.loads((root/'source_manifest.json').read_text())['sources']
+    cfg=json.loads((root/'config.json').read_text(encoding='utf-8'))
+    source=json.loads((root/'source_manifest.json').read_text(encoding='utf-8'))['sources']
     pools=source_partitions(source,cfg['light_release'])
     p=Planner(cfg,pools['train'],2026090800)
     density=p.random_scene();add_vehicle_admission_draws(p)

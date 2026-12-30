@@ -67,7 +67,7 @@ def prepare_target_plans(dataset, directory):
     directory.mkdir(parents=True,exist_ok=True)
     meta=directory/'identity.json'
     if meta.exists():
-        if json.loads(meta.read_text())!=identity:raise ValueError('Stale augmented target cache')
+        if json.loads(meta.read_text(encoding='utf-8'))!=identity:raise ValueError('Stale augmented target cache')
     else:
         if list(directory.glob('*.pt')):raise ValueError('Unidentified target cache')
         meta.write_text(json.dumps(identity,sort_keys=True)+'\n',encoding='utf-8')
@@ -114,6 +114,7 @@ class RandomCropScenes(Dataset):
         self.directory=Path(directory)
         self.normalizer=None
         self._plans=OrderedDict()
+        self._max_cached_plans=max(16,min(640,len(self.rows)))
 
     def __len__(self):return len(self.items)
 
@@ -133,7 +134,7 @@ class RandomCropScenes(Dataset):
             self._plans[sid]=torch.load(self.directory/(sid+'.pt'),map_location='cpu',weights_only=True)
         self._plans.move_to_end(sid)
         plan=self._plans[sid]
-        if len(self._plans)>16:self._plans.popitem(last=False)
+        if len(self._plans)>self._max_cached_plans:self._plans.popitem(last=False)
         item=crop_targets(plan,tick)
         start=tick/10.
         audio,rate=read_crop(self.root/row['audio_file'],start,5.)

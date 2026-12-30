@@ -8,6 +8,9 @@ import itertools
 import torch
 from torch.nn import functional as F
 
+_ADPIT_CHOICES_2 = tuple(p for p in itertools.product(range(2), repeat=3) if len(set(p)) == 2)
+_ADPIT_CHOICES_3 = tuple(itertools.permutations(range(3)))
+
 
 def masked_mean(value, mask):
     mask = mask.to(value.dtype)
@@ -21,11 +24,11 @@ def adpit_loss(prediction, target, active_count, mask, error='mse'):
     if torch.any((active_count < 0) | (active_count > 3)):
         raise ValueError('At most three sources per class')
     a, b, c = [target[:, :, i] for i in range(3)]
-    mappings = {0:[(0,0,0)], 1:[(0,0,0)],
-        2:[p for p in itertools.product(range(2), repeat=3) if len(set(p)) == 2],
-        3:list(itertools.permutations(range(3)))}
-    result = torch.zeros_like(active_count, dtype=prediction.dtype)
-    for count, choices in mappings.items():
+    single_candidate = torch.stack([a, a, a], dim=2)
+    single_delta = prediction - single_candidate
+    single_best = (single_delta.square() if error == 'mse' else single_delta.abs()).mean(dim=(2, 4))
+    result = torch.where(active_count <= 1, single_best, torch.zeros_like(active_count, dtype=prediction.dtype))
+    for count, choices in ((2, _ADPIT_CHOICES_2), (3, _ADPIT_CHOICES_3)):
         losses = []
         for indices in choices:
             candidate = torch.stack([[a,b,c][i] for i in indices], dim=2)
@@ -43,30 +46,27 @@ def spatial_adpit_loss(prediction, batch, config):
     loc = batch.get('localization_mask', (target[...,:3].square().sum(-1)>0).to(target.dtype))
     norm = torch.linalg.vector_norm(prediction[...,:3], dim=-1)
     direction = F.normalize(prediction[...,:3], dim=-1, eps=1e-4)
-    mappings = {0:[(0,0,0)],1:[(0,0,0)],
-        2:[p for p in itertools.product(range(2),repeat=3) if len(set(p))==2],
-        3:list(itertools.permutations(range(3)))}
-    result = torch.zeros_like(count, dtype=prediction.dtype)
     spatial_frames = (loc.sum(dim=2)>0).to(mask.dtype)*mask
     spatial_scale = mask.sum()/spatial_frames.sum().clamp_min(1)
-    for n, choices in mappings.items():
-        losses = []
-        for indices in choices:
-            truth = target[:,:,list(indices)]
-            active = (truth[...,:3].square().sum(-1)>0).to(prediction.dtype)
-            loc_weight = loc[:,:,list(indices)]*active
-            activity = (norm-active).square().mean(dim=2)
-            angle = (1-(direction*truth[...,:3]).sum(-1).clamp(-1,1))*loc_weight
-            distance = F.smooth_l1_loss(prediction[...,3],truth[...,3],reduction='none')*loc_weight
-            # Each observed positive contributes equally, regardless of quiet
-            # negatives. Missing spatial evidence still trains class presence.
-            denom = loc_weight.sum(dim=2).clamp_min(1)
-            value = config.get('activity_weight',1.)*activity
-            value += spatial_scale*config.get('direction_weight',2.)*angle.sum(dim=2)/denom
-            value += spatial_scale*config.get('distance_weight',.2)*distance.sum(dim=2)/denom
-            losses.append(value)
-        best = torch.stack(losses).amin(dim=0)
-        result = torch.where(count==n,best,result)
+    activity_w = config.get('activity_weight', 1.)
+    direction_w = spatial_scale * config.get('direction_weight', 2.)
+    distance_w = spatial_scale * config.get('distance_weight', .2)
+
+    def candidate_loss(indices):
+        idx_list = list(indices)
+        truth = target[:, :, idx_list]
+        active = (truth[..., :3].square().sum(-1) > 0).to(prediction.dtype)
+        loc_weight = loc[:, :, idx_list] * active
+        activity = (norm - active).square().mean(dim=2)
+        angle = (1 - (direction * truth[..., :3]).sum(-1).clamp(-1, 1)) * loc_weight
+        distance = F.smooth_l1_loss(prediction[..., 3], truth[..., 3], reduction='none') * loc_weight
+        denom = loc_weight.sum(dim=2).clamp_min(1)
+        return activity_w * activity + direction_w * angle.sum(dim=2) / denom + distance_w * distance.sum(dim=2) / denom
+
+    result = torch.where(count <= 1, candidate_loss((0, 0, 0)), torch.zeros_like(count, dtype=prediction.dtype))
+    for n, choices in ((2, _ADPIT_CHOICES_2), (3, _ADPIT_CHOICES_3)):
+        best = torch.stack([candidate_loss(indices) for indices in choices]).amin(dim=0)
+        result = torch.where(count == n, best, result)
     return masked_mean(result, mask)
 
 

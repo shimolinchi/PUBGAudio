@@ -21,6 +21,12 @@ from .cache import prepare_cache
 from .augmentation import RandomCropScenes, EpochCropSampler, prepare_target_plans
 
 
+def _atomic_save(obj, path):
+    tmp = path.with_suffix('.tmp.pt')
+    torch.save(obj, tmp)
+    tmp.replace(path)
+
+
 def external_macro_f1(report):
     rows=report['external']['per_class'].values()
     values=[r['f1'] for r in rows if r['positive_frames']>0 and r['f1'] is not None]
@@ -111,9 +117,11 @@ def main():
         model.load_state_dict(saved['model']); optimizer.load_state_dict(saved['optimizer'])
         normalizer=FeatureNormalizer(**saved['normalizer'])
         start,best,stale=saved['epoch']+1,saved['best_validation_loss'],saved['stale_epochs']
-        best_detection=saved.get('best_detection_macro_f1',-1.)
+        best_detection=saved.get('best_detection_macro_f1')
+        if best_detection is None: best_detection=-1.
         best_detection_epoch=saved.get('best_detection_epoch')
-        best_localization=saved.get('best_localization_macro_f1',-1.)
+        best_localization=saved.get('best_localization_macro_f1')
+        if best_localization is None: best_localization=-1.
         best_localization_epoch=saved.get('best_localization_epoch')
         torch.set_rng_state(saved['torch_rng'].cpu())
         if args.device=='cuda' and saved.get('cuda_rng') is not None:
@@ -143,12 +151,15 @@ def main():
     val_loader=DataLoader(validation,batch_size=args.batch_size,shuffle=False,num_workers=args.workers,
                           persistent_workers=args.workers>0)
     args.output.mkdir(parents=True,exist_ok=True)
-    epochs=args.epochs or (1 if args.smoke else cfg.get('epochs',250))
+    target_epochs=(start+1) if args.smoke else (args.epochs if args.epochs is not None else cfg.get('epochs',250))
+    if start>target_epochs:
+        raise ValueError(f'Checkpoint completed {start} epochs, exceeding target {target_epochs}')
     tracker=start_run(args.wandb_config,args.output/'tracking-live',args.output.name,
         dict(config=cfg,dataset=args.dataset.name,dataset_fingerprint=dataset_fingerprint,
              batch_size=args.batch_size,device=args.device,smoke_only=args.smoke),mode=args.wandb_mode) if args.wandb_config else None
     with tracker if tracker is not None else nullcontext():
-        for epoch in range(start,start+epochs):
+        epoch=start-1
+        for epoch in range(start,target_epochs):
             started=time.monotonic()
             if sampler is not None:sampler.set_epoch(epoch)
             train_loss,steps=run_epoch(model,loader,args.device,optimizer,2 if args.smoke else None,loss_config=cfg.get('loss'))
@@ -180,14 +191,13 @@ def main():
                 validation_loss_at_checkpoint=val_loss,validation_external_macro_f1_at_checkpoint=detection,
                 validation_localization_macro_f1_at_checkpoint=localization,
                 torch_rng=torch.get_rng_state(),cuda_rng=torch.cuda.get_rng_state_all() if args.device=='cuda' else None)
-            temporary=args.output/'last.tmp.pt'
-            torch.save(state,temporary); temporary.replace(args.output/'last.pt')
+            _atomic_save(state,args.output/'last.pt')
             if improved:
-                torch.save(dict(state,selection_metric='validation_loss'),args.output/'best.pt')
+                _atomic_save(dict(state,selection_metric='validation_loss'),args.output/'best.pt')
             if cfg.get('save_detection_checkpoint',False) and detection_improved:
-                torch.save(dict(state,selection_metric='validation_external_macro_f1'),args.output/'best_detection.pt')
+                _atomic_save(dict(state,selection_metric='validation_external_macro_f1'),args.output/'best_detection.pt')
             if cfg.get('save_localization_checkpoint',False) and localization_improved:
-                torch.save(dict(state,selection_metric='validation_localization_macro_f1'),args.output/'best_localization.pt')
+                _atomic_save(dict(state,selection_metric='validation_localization_macro_f1'),args.output/'best_localization.pt')
             console={k:v for k,v in record.items() if k!='validation_diagnostics'}
             console['validation_f1']={role:{cls:row['f1'] for cls,row in diagnostics.report()[role]['per_class'].items()}
                                       for role in ['external','self']}
@@ -204,8 +214,10 @@ def main():
             cache_dir=str(args.cache_dir.resolve()) if args.cache_dir else None,
             workers=args.workers,threads=args.threads,seed=seed,
             early_stopping_enabled=cfg.get('early_stopping_enabled',True),
-            best_detection_macro_f1=best_detection,best_detection_epoch=best_detection_epoch+1 if best_detection_epoch is not None else None,
-            best_localization_macro_f1=best_localization,best_localization_epoch=best_localization_epoch+1 if best_localization_epoch is not None else None,
+            best_detection_macro_f1=best_detection if best_detection_epoch is not None else None,
+            best_detection_epoch=best_detection_epoch+1 if best_detection_epoch is not None else None,
+            best_localization_macro_f1=best_localization if best_localization_epoch is not None else None,
+            best_localization_epoch=best_localization_epoch+1 if best_localization_epoch is not None else None,
             train_scenes=len(train.rows),validation_scenes=len(validation.rows),
             train_crops=len(train),validation_crops=len(validation),
             train_base_fixed_crops=len(raw_train),augmentation=augmentation,
@@ -214,17 +226,20 @@ def main():
         (args.output/'run.json').write_text(json.dumps(info,indent=2)+'\n',encoding='utf-8')
         if tracker is not None:
             tracker.summary.update(dict(best_validation_loss=best,completed_epochs=epoch+1,real_game_accuracy_not_evaluated=True,
-                best_detection_macro_f1=best_detection,best_detection_epoch=best_detection_epoch+1 if best_detection_epoch is not None else None,
-                best_localization_macro_f1=best_localization,
+                best_detection_macro_f1=best_detection if best_detection_epoch is not None else None,
+                best_detection_epoch=best_detection_epoch+1 if best_detection_epoch is not None else None,
+                best_localization_macro_f1=best_localization if best_localization_epoch is not None else None,
                 best_localization_epoch=best_localization_epoch+1 if best_localization_epoch is not None else None))
         if args.evaluate_test and not args.smoke:
+            if not (args.output/'best.pt').exists():
+                raise ValueError('No best validation loss checkpoint available for test evaluation')
             report=evaluate_checkpoint(args.output/'best.pt',args.dataset,'test',args.device,args.batch_size,args.workers,.5)
             (args.output/'test.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
             print(json.dumps(dict(status='held_out_test_completed',checkpoint_epoch=report['checkpoint_epoch']+1,
                 f1={role:{cls:row['f1'] for cls,row in report['diagnostics'][role]['per_class'].items()}
                     for role in ['external','self']})),flush=True)
             if tracker is not None:log_evaluation(tracker,report)
-            if cfg.get('save_detection_checkpoint',False):
+            if cfg.get('save_detection_checkpoint',False) and (args.output/'best_detection.pt').exists():
                 report=evaluate_checkpoint(args.output/'best_detection.pt',args.dataset,'test',args.device,args.batch_size,args.workers,.5)
                 report['checkpoint_selection']='maximum validation external macro F1; test not used for selection'
                 (args.output/'test_detection.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
@@ -232,7 +247,7 @@ def main():
                     f1={role:{cls:row['f1'] for cls,row in report['diagnostics'][role]['per_class'].items()}
                         for role in ['external','self']})),flush=True)
                 if tracker is not None:log_evaluation(tracker,report,namespace='test_detection')
-            if cfg.get('save_localization_checkpoint',False):
+            if cfg.get('save_localization_checkpoint',False) and (args.output/'best_localization.pt').exists():
                 report=evaluate_checkpoint(args.output/'best_localization.pt',args.dataset,'test',args.device,args.batch_size,args.workers,.5)
                 report['checkpoint_selection']='maximum validation localization-aware macro F1; test not used for selection'
                 (args.output/'test_localization.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')

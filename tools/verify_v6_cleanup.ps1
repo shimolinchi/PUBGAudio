@@ -1,10 +1,10 @@
 $ErrorActionPreference = 'Stop'
-$moduleRoot = 'C:\Projects\PUBGAssistant-cpp\modules\PUBGAudio'
+$moduleRoot = (Split-Path -Parent $PSScriptRoot).TrimEnd('\','/')
 $datasetRoot = Join-Path $moduleRoot 'datasets'
 $newDataset = Join-Path $datasetRoot 'spatial-v6-24h-20260908'
-$receipt = Get-Content -LiteralPath (Join-Path $moduleRoot 'outputs\reports\v6_replacement_cleanup_20260908.json') -Raw | ConvertFrom-Json
-$verification = Get-Content -LiteralPath (Join-Path $newDataset 'verification.json') -Raw | ConvertFrom-Json
-$coverage = Get-Content -LiteralPath (Join-Path $newDataset 'coverage_verification.json') -Raw | ConvertFrom-Json
+$receipt = Get-Content -LiteralPath (Join-Path $moduleRoot 'outputs\reports\v6_replacement_cleanup_20260908.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$verification = Get-Content -LiteralPath (Join-Path $newDataset 'verification.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$coverage = Get-Content -LiteralPath (Join-Path $newDataset 'coverage_verification.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($verification.status -ne 'passed' -or $verification.clips -ne 720 -or $verification.seconds -ne 86400) {
     throw 'The full new 24-hour dataset must pass verification before cleanup.'
 }
@@ -18,8 +18,8 @@ foreach ($split in @('train','validation','test')) {
     $hash = (Get-FileHash -LiteralPath (Join-Path $newDataset "manifest_$split.jsonl") -Algorithm SHA256).Hash
     if ($hash -ne $verification.manifests_sha256.$split) { throw "New $split manifest changed." }
 }
-$archive = 'C:\Projects\PUBGAssistant-cpp\modules\PUBGAudio\datasets\registry\v5_retired_training_metadata_20260908.zip'
-if ($receipt.archive -ne $archive -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $receipt.archive_sha256) {
+$archive = Join-Path $datasetRoot 'registry\v5_retired_training_metadata_20260908.zip'
+if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $receipt.archive_sha256) {
     throw 'Verified retirement archive is missing or changed.'
 }
 $names = @('light-v5_3-20260907','light-v5_3-gunvehicle-20260907',

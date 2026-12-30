@@ -21,7 +21,7 @@ def main():
     args=p.parse_args()
     info=read(args.run/'run.json')
     if info['status']!='training_completed':raise ValueError('Training must already be complete')
-    records=[json.loads(s) for s in (args.run/'metrics.jsonl').read_text().splitlines()]
+    records=[json.loads(s) for s in (args.run/'metrics.jsonl').read_text(encoding='utf-8').splitlines()]
     assert len(records)==info['completed_epochs']
     assert [r['epoch'] for r in records]==list(range(len(records)))
     if not (args.run/'tracking-live/wandb_run.json').exists():
@@ -42,8 +42,8 @@ def main():
     for namespace,checkpoint,filename in selections:
         path=args.run/filename
         if namespace=='test':chosen=min(records,key=lambda r:r['validation_loss'])
-        elif namespace=='test_detection':chosen=max(records,key=lambda r:r['validation_external_macro_f1'])
-        else:chosen=max(records,key=lambda r:r['validation_localization_macro_f1'])
+        elif namespace=='test_detection':chosen=max(records,key=lambda r:-1. if r['validation_external_macro_f1'] is None else r['validation_external_macro_f1'])
+        else:chosen=max(records,key=lambda r:-1. if r['validation_localization_macro_f1'] is None else r['validation_localization_macro_f1'])
         if path.exists():report=read(path)
         else:
             report=evaluate_checkpoint(args.run/checkpoint,args.dataset,'test',args.device,info['batch_size'],0,.5)

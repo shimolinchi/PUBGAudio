@@ -20,9 +20,9 @@ def main():
     colors=('#64748b','#007e87');labels=('Parent: 250 epochs','Expanded + augmented: 400 epochs')
     for i,item in enumerate(report['comparisons']):
         folder=Path(item['run'])
-        rows=[json.loads(s) for s in (folder/'metrics.jsonl').read_text().splitlines()]
+        rows=[json.loads(s) for s in (folder/'metrics.jsonl').read_text(encoding='utf-8').splitlines()]
         updates=np.cumsum([r['train_batches'] for r in rows])/1000
-        values=[r['validation_external_macro_f1'] for r in rows]
+        values=[0. if r['validation_external_macro_f1'] is None else r['validation_external_macro_f1'] for r in rows]
         axes[0,0].plot(updates,values,color=colors[i],alpha=.22,lw=.65)
         axes[0,0].plot(updates,np.maximum.accumulate(values),color=colors[i],lw=2,label=labels[i])
         chosen=item['reports']['detection']['selected_epoch']-1

@@ -29,14 +29,14 @@ def main():
     p.add_argument('--replay',action='store_true')
     args=p.parse_args();root=args.dataset
     cfg=json.loads((root/'config.json').read_text(encoding='utf-8'))
-    identity=json.loads((root/'generation_identity.json').read_text())
-    targets=json.loads((root/'training_targets.json').read_text())
+    identity=json.loads((root/'generation_identity.json').read_text(encoding='utf-8'))
+    targets=json.loads((root/'training_targets.json').read_text(encoding='utf-8'))
     if targets != identity['targets']:
         raise ValueError('Training target definitions changed after generation')
     confidence_contract = read_contract(root)
-    extension=json.loads((root/'extension.json').read_text()) if (root/'extension.json').exists() else None
+    extension=json.loads((root/'extension.json').read_text(encoding='utf-8')) if (root/'extension.json').exists() else None
     inherited=set(extension['inherited_scene_ids']) if extension else set()
-    parent_cfg=json.loads((root/'parent_config.json').read_text()) if extension else cfg
+    parent_cfg=json.loads((root/'parent_config.json').read_text(encoding='utf-8')) if extension else cfg
     if extension:
         for split,sha in extension['parent_manifests_sha256'].items():
             parent_path=root/'parent_manifests'/f'manifest_{split}.jsonl'
@@ -44,7 +44,7 @@ def main():
             current=(root/f'manifest_{split}.jsonl').read_bytes()
             assert current.startswith(parent_path.read_bytes())
             if split!='train':assert digest(root/f'manifest_{split}.jsonl')==sha
-        parent_identity=json.loads((root/'parent_generation_identity.json').read_text())
+        parent_identity=json.loads((root/'parent_generation_identity.json').read_text(encoding='utf-8'))
         for name,sha in parent_identity['generator_sha256'].items():
             assert digest(root/'parent_generator_snapshot'/name)==sha
     assert digest(args.sources/'sources.json')==identity['source_manifest_sha256']
@@ -57,7 +57,7 @@ def main():
         for s in pool:assert digest(args.sources/s['wav_file'])==s['wav_sha256']
     observed={}; ids=set(); audio_hashes=set(); peak=0.; replayed=[]; all_rows=[]
     for split in ['train','validation','test']:
-        rows=[json.loads(line) for line in (root/f'manifest_{split}.jsonl').read_text().splitlines()]
+        rows=[json.loads(line) for line in (root/f'manifest_{split}.jsonl').read_text(encoding='utf-8').splitlines()]
         assert len(rows)==cfg['light_release']['split_counts'][split]
         allowed={s['id'] for s in pools[split]}
         by_id={s['id']:s for s in pools[split]}
@@ -133,9 +133,11 @@ def main():
                 replayed.append(scene['id'])
                 print('EXACT_REPLAY '+scene['id'],flush=True)
     assert peak<.999
+    pcm_sets={k:{s['pcm_sha256'] for s in v} for k,v in pools.items()}
+    pcm_overlap=len((pcm_sets['train']&pcm_sets['test'])|(pcm_sets['train']&pcm_sets['validation'])|(pcm_sets['validation']&pcm_sets['test']))
     report=dict(status='passed',clips=len(all_rows),seconds=sum(r['duration_seconds'] for r in all_rows),
                 source_files_verified=len({s['id'] for p in pools.values() for s in p}),
-                source_and_pcm_overlap=len(set(s['pcm_sha256'] for s in pools['train']) & set(s['pcm_sha256'] for s in pools['test'])),
+                source_and_pcm_overlap=pcm_overlap,
                 evaluation_protocol=cfg['light_release'].get('split_protocol','independent_source_families'),
                 exact_replays=replayed,pcm_peak=peak,observed=observed,
                 manifests_sha256={s:digest(root/f'manifest_{s}.jsonl') for s in pools},

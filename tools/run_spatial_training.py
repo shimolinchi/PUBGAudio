@@ -112,13 +112,13 @@ def main():
             '--device', 'cuda', '--threads', '4', '--evaluate-test', '--wandb-config', args.wandb_config.resolve()])
         info = read(output/'run.json')
         assert info['status'] == 'training_completed' and info['completed_epochs'] == config['epochs']
-        records = [json.loads(line) for line in (output/'metrics.jsonl').read_text().splitlines()]
+        records = [json.loads(line) for line in (output/'metrics.jsonl').read_text(encoding='utf-8').splitlines()]
         assert len(records) == config['epochs'] and [r['epoch'] for r in records] == list(range(config['epochs']))
         selections = [
             ('localization', 'best_localization.pt', 'model_localization.pt', 'test_localization.json',
-             max(records, key=lambda r:r['validation_localization_macro_f1'])['epoch']),
+             max(records, key=lambda r: -1. if r['validation_localization_macro_f1'] is None else r['validation_localization_macro_f1'])['epoch']),
             ('detection', 'best_detection.pt', 'model_detection.pt', 'test_detection.json',
-             max(records, key=lambda r:r['validation_external_macro_f1'])['epoch']),
+             max(records, key=lambda r: -1. if r['validation_external_macro_f1'] is None else r['validation_external_macro_f1'])['epoch']),
             ('loss', 'best.pt', 'model.pt', 'test.json', min(records, key=lambda r:r['validation_loss'])['epoch'])]
         for name, checkpoint, filename, test_file, epoch in selections:
             report = read(output/test_file)
@@ -135,7 +135,7 @@ def main():
                 '--validation-cache', args.cache_dir.resolve()/'validation',
                 '--output', output/'presence_calibration.json', '--threads', '4'])
             calibration_args = ['--calibration', output/'presence_calibration.json']
-        validation_row = json.loads((dataset/'manifest_validation.jsonl').read_text().splitlines()[0])
+        validation_row = json.loads((dataset/'manifest_validation.jsonl').read_text(encoding='utf-8').splitlines()[0])
         stage('cpu_inference', [sys.executable, '-m', 'pubg_audio.predict',
             '--checkpoint', output/'model_localization.pt', '--audio', dataset/validation_row['audio_file'],
             '--output', output/'cpu_inference_validation_0000.json', '--threads', '4', *calibration_args])
