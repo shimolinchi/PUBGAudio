@@ -50,11 +50,12 @@ class FrameDiagnostics:
             cases.append(('self',outputs['self_logits'].sigmoid()>=self.threshold,
                           batch['self_target']>0,batch['self_mask']>0))
         for role, prediction, truth, valid in cases:
-            for cls in range(3):
-                p,t,m = prediction[...,cls],truth[...,cls],valid[...,cls]
-                values = [p&t&m,p&~t&m,~p&t&m,~p&~t&m]
-                self.confusion[role][cls] += torch.tensor([int(v.sum()) for v in values])
-                self.ignored[role][cls] += int((~m).sum())
+            tp = (prediction & truth & valid).sum(dim=(0, 1))
+            fp = (prediction & ~truth & valid).sum(dim=(0, 1))
+            fn = (~prediction & truth & valid).sum(dim=(0, 1))
+            tn = (~prediction & ~truth & valid).sum(dim=(0, 1))
+            self.confusion[role] += torch.stack((tp, fp, fn, tn), dim=-1)
+            self.ignored[role] += (~valid).sum(dim=(0, 1))
         # Localization is conditional on detecting one isolated source. Choose
         # the highest-confidence track without consulting its true direction.
         eligible = predicted & (batch['counts']==1) & (batch['mask']>0)
@@ -81,6 +82,7 @@ class FrameDiagnostics:
             external_activity_rule='maximum xyz norm over ADPIT tracks; duplicate tracks count once',
             localization_rule='detected single-source frames with spatial supervision when available; highest-confidence track, no truth-based selection',
             distance_units='uncalibrated synthetic units, not measured metres')
+        spatial_reports = [self.spatial.report(i) for i in range(3)] if self.spatial is not None else None
         for role, counts in self.confusion.items():
             per_class = {}
             for i, cls in enumerate(CLASSES):
@@ -91,11 +93,12 @@ class FrameDiagnostics:
                     row['conditional_localization'] = dict(detected_single_source_frames=n,
                         angular_mae_degrees=s['angular_sum']/n if n else None,
                         distance_mae_units=s['distance_sum']/n if n else None)
-                    if self.spatial is not None:row['localization_aware'] = self.spatial.report(i)
+                    if spatial_reports is not None:
+                        row['localization_aware'] = spatial_reports[i]
                 per_class[cls] = row
             result[role] = dict(per_class=per_class,micro=binary_summary(*counts.sum(0).tolist()))
-        if self.spatial is not None:
-            values=[self.spatial.report(i)['f1'] for i in range(3) if self.spatial.report(i)['target_instances']>0]
+        if spatial_reports is not None:
+            values=[r['f1'] for r in spatial_reports if r['target_instances']>0 and r['f1'] is not None]
             result['localization_macro_f1']=sum(values)/len(values) if values else None
             result['localization_aware_scope']='100ms source matching within angular tolerance; no distance gate; not official DCASE metrics'
         return result
