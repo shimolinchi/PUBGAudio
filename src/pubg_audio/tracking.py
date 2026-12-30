@@ -14,6 +14,12 @@ def load_binding(path):
     return binding
 
 
+def _write_receipt(receipt_path, receipt):
+    tmp = receipt_path.with_name(f'{receipt_path.name}.tmp')
+    tmp.write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+    tmp.replace(receipt_path)
+
+
 def start_run(binding_path, output, name, config, job_type='training', mode='online'):
     binding=load_binding(binding_path)
     if mode not in ['online','offline']:
@@ -34,7 +40,7 @@ def start_run(binding_path, output, name, config, job_type='training', mode='onl
             raise ValueError('Refusing to move this run into another W&B project or mode')
     else:
         receipt=dict(entity=binding['entity'],project=binding['project'],mode=mode,id=uuid.uuid4().hex[:12])
-        receipt_path.write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
+        _write_receipt(receipt_path, receipt)
     run=wandb.init(entity=binding['entity'],project=binding['project'],id=receipt['id'],
         resume='allow' if mode=='online' else None,mode=mode,name=name,job_type=job_type,
         group='sanity-checks' if job_type=='sanity-check' else 'small-baseline' if job_type=='history-import' else 'training',
@@ -42,7 +48,7 @@ def start_run(binding_path, output, name, config, job_type='training', mode='onl
         settings=wandb.Settings(disable_git=True,save_code=False,console='off',
                                 x_disable_stats=job_type!='training'))
     receipt['url']=run.url if mode=='online' else None
-    receipt_path.write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
+    _write_receipt(receipt_path, receipt)
     run.define_metric('epoch')
     run.define_metric('train/*',step_metric='epoch')
     run.define_metric('validation/*',step_metric='epoch')

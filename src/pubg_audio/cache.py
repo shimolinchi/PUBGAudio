@@ -10,7 +10,11 @@ from . import dataset as dataset_module, features as feature_module
 
 
 def sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def cache_identity(dataset):
@@ -33,7 +37,9 @@ def prepare_cache(dataset, directory):
     else:
         if list(directory.glob('*.pt')):
             raise ValueError('Unidentified feature cache')
-        meta.write_text(json.dumps(identity,separators=(',',':'))+'\n',encoding='utf-8')
+        tmp_meta = meta.with_suffix('.json.tmp')
+        tmp_meta.write_text(json.dumps(identity,separators=(',',':'))+'\n',encoding='utf-8')
+        tmp_meta.replace(meta)
     for row in dataset.rows:
         for path_key,hash_key in [('audio_file','audio_sha256'),('label_file','label_sha256')]:
             if hash_key in row and sha(dataset.root/row[path_key]) != row[hash_key]:

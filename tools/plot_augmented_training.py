@@ -15,7 +15,8 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     args=p.parse_args()
     report=json.loads(args.report.read_text(encoding='utf-8'))
-    assert report['status']=='verified_completed_combined_update'
+    if report.get('status')!='verified_completed_combined_update':
+        raise ValueError('Expected verified_completed_combined_update report')
     fig,axes=plt.subplots(2,2,figsize=(13,8.7))
     colors=('#64748b','#007e87');labels=('Parent: 250 epochs','Expanded + augmented: 400 epochs')
     for i,item in enumerate(report['comparisons']):
@@ -55,7 +56,9 @@ def main():
         'Same previously viewed synthetic test split. Localization uses conditional subsets; real-game performance is untested.',fontsize=9,color='#475569')
     fig.tight_layout(rect=(.025,.085,.99,.95),h_pad=2.6,w_pad=2.3)
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    fig.savefig(args.output,dpi=160,facecolor='white');plt.close(fig)
+    tmp_out = args.output.with_name(f'{args.output.stem}.tmp{args.output.suffix or ".png"}')
+    fig.savefig(tmp_out,dpi=160,facecolor='white');plt.close(fig)
+    tmp_out.replace(args.output)
     print(args.output)
 
 

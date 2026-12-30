@@ -111,9 +111,11 @@ def main():
             '--cache-dir', args.cache_dir.resolve(), '--batch-size', '16', '--workers', '4',
             '--device', 'cuda', '--threads', '4', '--evaluate-test', '--wandb-config', args.wandb_config.resolve()])
         info = read(output/'run.json')
-        assert info['status'] == 'training_completed' and info['completed_epochs'] == config['epochs']
+        if info['status'] != 'training_completed' or info['completed_epochs'] != config['epochs']:
+            raise ValueError('Training did not complete all configured epochs')
         records = [json.loads(line) for line in (output/'metrics.jsonl').read_text(encoding='utf-8').splitlines()]
-        assert len(records) == config['epochs'] and [r['epoch'] for r in records] == list(range(config['epochs']))
+        if len(records) != config['epochs'] or [r['epoch'] for r in records] != list(range(config['epochs'])):
+            raise ValueError('Epoch history in metrics.jsonl is incomplete or out of order')
         selections = [
             ('localization', 'best_localization.pt', 'model_localization.pt', 'test_localization.json',
              max(records, key=lambda r: -1. if r['validation_localization_macro_f1'] is None else r['validation_localization_macro_f1'])['epoch']),
@@ -122,8 +124,10 @@ def main():
             ('loss', 'best.pt', 'model.pt', 'test.json', min(records, key=lambda r:r['validation_loss'])['epoch'])]
         for name, checkpoint, filename, test_file, epoch in selections:
             report = read(output/test_file)
-            assert report['checkpoint_epoch'] == epoch and report['checkpoint_sha256'] == digest(output/checkpoint)
-            assert report['dataset_fingerprint'] == identity['dataset_fingerprint'] and report['split'] == 'test'
+            if report['checkpoint_epoch'] != epoch or report['checkpoint_sha256'] != digest(output/checkpoint):
+                raise ValueError(f'Test report mismatch for {name}')
+            if report['dataset_fingerprint'] != identity['dataset_fingerprint'] or report['split'] != 'test':
+                raise ValueError(f'Dataset fingerprint or split mismatch for {name}')
             stage('export_'+name, [sys.executable, frozen/'tools/export_inference.py',
                 '--checkpoint', output/checkpoint, '--output', output/filename])
         calibration_args = []
@@ -141,19 +145,25 @@ def main():
             '--output', output/'cpu_inference_validation_0000.json', '--threads', '4', *calibration_args])
         prediction = read(output/'cpu_inference_validation_0000.json')
         expected_frames = round(validation_row['duration_seconds']*10)
-        assert len(prediction['frames']) == expected_frames
+        if len(prediction['frames']) != expected_frames:
+            raise ValueError(f'Expected {expected_frames} predicted frames, got {len(prediction["frames"])}')
         for frame in prediction['frames']:
-            assert all(math.isfinite(value) for value in frame['self_probabilities'])
+            if not all(math.isfinite(value) for value in frame['self_probabilities']):
+                raise ValueError('Nonfinite self_probabilities in CPU inference')
             for track in frame['raw_external_tracks']:
-                assert all(math.isfinite(value) for value in track['raw_xyzd'])
+                if not all(math.isfinite(value) for value in track['raw_xyzd']):
+                    raise ValueError('Nonfinite raw_xyzd in CPU inference')
             if confidence_contract is not None:
                 for field in ['external_class_predictions', 'self_class_predictions']:
-                    assert len(frame[field]) == 3
+                    if len(frame[field]) != 3:
+                        raise ValueError(f'Expected 3 class predictions in {field}')
                     for row in frame[field]:
                         probability = row['presence_probability']
-                        assert (probability is not None and 0 < probability < 1
-                            and row['probability_status']=='fitted_on_synthetic_validation') or (
-                            probability is None and row['probability_status']=='insufficient_labels')
+                        ok = ((probability is not None and 0 < probability < 1
+                               and row['probability_status'] == 'fitted_on_synthetic_validation') or
+                              (probability is None and row['probability_status'] == 'insufficient_labels'))
+                        if not ok:
+                            raise ValueError(f'Invalid calibrated prediction row in {field}')
         write(output/'export_verification.json', dict(status='passed', completed_epochs=info['completed_epochs'],
             primary_model='model_localization.pt', cpu_inference_frames=expected_frames,
             presence_calibration_file='presence_calibration.json' if confidence_contract else None,

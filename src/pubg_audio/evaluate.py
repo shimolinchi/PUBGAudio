@@ -16,6 +16,14 @@ from .spatial_metrics import SpatialFrameMetrics
 CLASSES = ('footsteps', 'vehicle', 'gunfire')
 
 
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def binary_summary(tp, fp, fn, tn):
     return dict(tp=tp, fp=fp, fn=fn, tn=tn,
         precision=tp/(tp+fp) if tp+fp else None,
@@ -109,7 +117,7 @@ def evaluate_checkpoint(checkpoint, root, split='test', device='cpu', batch_size
     if split not in ['validation','test'] or not 0<threshold<1 or batch_size<1 or workers<0:
         raise ValueError('Invalid evaluation settings')
     saved = torch.load(checkpoint,map_location='cpu',weights_only=True)
-    fingerprints = {name:hashlib.sha256((root/f'manifest_{name}.jsonl').read_bytes()).hexdigest()
+    fingerprints = {name:_sha256_file(root/f'manifest_{name}.jsonl')
                     for name in ['train','validation','test']}
     if saved.get('dataset_fingerprint') != fingerprints:
         raise ValueError('Dataset manifests differ from the checkpoint; refusing held-out evaluation')
@@ -139,7 +147,7 @@ def evaluate_checkpoint(checkpoint, root, split='test', device='cpu', batch_size
                 weighted[name] += float(value)*n
             stats.update(outputs,batch)
     report = dict(status='evaluated',scope='small synthetic held-out diagnostics, not official SELD scores',
-        checkpoint_epoch=saved['epoch'],checkpoint_sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+        checkpoint_epoch=saved['epoch'],checkpoint_sha256=_sha256_file(checkpoint),
         split=split,scenes=len(dataset.rows),crops=samples,dataset_fingerprint=fingerprints,
         device=device,torch_version=str(torch.__version__),batch_size=batch_size,
         loss={k:v/samples for k,v in weighted.items()},loss_aggregation='crop-weighted batch masked objective',
@@ -164,7 +172,9 @@ def main():
     torch.set_num_threads(args.threads)
     report=evaluate_checkpoint(args.checkpoint,args.dataset,args.split,args.device,args.batch_size,args.workers,args.threshold)
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.output.write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+    tmp_out = args.output.with_name(f'{args.output.name}.tmp')
+    tmp_out.write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+    tmp_out.replace(args.output)
     print(json.dumps(report),flush=True)
 
 

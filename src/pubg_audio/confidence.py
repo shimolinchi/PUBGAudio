@@ -1,6 +1,7 @@
 """Frame/class presence scores and optional checkpoint-bound probability calibration."""
 import hashlib
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -34,7 +35,8 @@ def transform(scores, kind):
 
 def fit_binary(scores, labels, kind, minimum_positive_frames=20, minimum_negative_frames=20):
     """Monotonic Platt-style fit with natural class frequencies, not class weighting."""
-    if any(not isinstance(n, int) or n < 1 for n in [minimum_positive_frames, minimum_negative_frames]):
+    if any(isinstance(n, bool) or not isinstance(n, int) or n < 1
+           for n in [minimum_positive_frames, minimum_negative_frames]):
         raise ValueError('Calibration sample minimums must be positive integers')
     x = transform(scores, kind)
     y = np.asarray(labels, dtype=np.float64)
@@ -123,8 +125,17 @@ def presence_predictions(scores, role, calibration=None):
     for cls,score in enumerate(scores):
         name=CLASSES[cls]
         fit=fits.get(name)
-        p=probability([score],fit) if fit is not None else None
+        prob_val=None
+        if fit is not None:
+            if fit['score_kind'] != kind:
+                raise ValueError('Calibration score kind mismatch')
+            if fit['status'] == 'fitted':
+                c, s, slope, intercept = fit['centre'], fit['scale'], fit['slope'], fit['intercept']
+                if not (math.isfinite(c) and math.isfinite(s) and math.isfinite(slope) and math.isfinite(intercept)) or s <= 0 or slope < 0:
+                    raise ValueError('Invalid calibration parameters')
+                raw_p = float(expit(slope * (float(values[cls]) - c) / s + intercept))
+                prob_val = min(1.0 - 1e-6, max(1e-6, raw_p))
         result.append(dict(class_index=cls,class_name=name,presence_score=float(score),score_kind=kind,
-            presence_probability=float(p[0]) if p is not None else None,
-            probability_status='fitted_on_synthetic_validation' if p is not None else 'insufficient_labels' if fit else 'not_calibrated'))
+            presence_probability=prob_val,
+            probability_status='fitted_on_synthetic_validation' if prob_val is not None else 'insufficient_labels' if fit else 'not_calibrated'))
     return result

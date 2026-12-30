@@ -53,9 +53,12 @@ def main():
     assert info['seed']==old_info['seed'] and info['batch_size']==old_info['batch_size']==16
     assert all(r['learning_rate']==.001 for r in rows+old_rows)
     identity=read(args.run/'training_source_identity.json')
+    module_src = Path(__file__).resolve().parents[1] / 'src/pubg_audio'
     for name,sha in identity.items():
-        assert digest(args.run/'source_snapshot'/name)==sha
-        assert digest(Path('src/pubg_audio')/name)==sha,'Training source changed during run'
+        if digest(args.run/'source_snapshot'/name)!=sha:
+            raise ValueError(f'Source snapshot SHA-256 mismatch: {name}')
+        if digest(module_src/name)!=sha:
+            raise ValueError('Training source changed during run')
     comparisons=[]
     for title,folder,records in [('父版250轮',args.baseline,old_rows),('扩充增强400轮',args.run,rows)]:
         reports={}
@@ -134,8 +137,14 @@ def main():
         '![训练曲线与固定测试对比]('+args.output.name+'.png)','',
         '新数据仍只含脚步、车、枪与自身角色/碰撞；未包含完整身体动作、投掷物、天气及实录分布。未额外加噪、调增益或做频谱遮挡，网络仍为五秒离线上下文。音量/声卡标定、实时接入和真实游戏效果尚未验证。',''])
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.output.with_suffix('.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
-    args.output.with_suffix('.md').write_text('\n'.join(lines),encoding='utf-8')
+    json_out = args.output.with_suffix('.json')
+    md_out = args.output.with_suffix('.md')
+    tmp_json = json_out.with_name(f'{json_out.name}.tmp')
+    tmp_md = md_out.with_name(f'{md_out.name}.tmp')
+    tmp_json.write_text(json.dumps(summary,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+    tmp_md.write_text('\n'.join(lines),encoding='utf-8')
+    tmp_json.replace(json_out)
+    tmp_md.replace(md_out)
     print(json.dumps(dict(status=summary['status'],epochs=len(rows),updates=summary['optimizer_updates'],
         selected_detection_epoch=new['checkpoint_epoch']+1,old_macro_f1=macro(old),new_macro_f1=macro(new)),ensure_ascii=False))
 

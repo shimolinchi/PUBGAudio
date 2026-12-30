@@ -72,10 +72,13 @@ def main():
             for f in item['metadata_files']:
                 archive.write(datasets/f['path'], f['path'])
     with zipfile.ZipFile(args.archive) as archive:
-        assert archive.testzip() is None
+        bad_member = archive.testzip()
+        if bad_member is not None:
+            raise ValueError(f'Corrupt archive member: {bad_member}')
         for item in inventory.values():
             for f in item['metadata_files']:
-                assert hashlib.sha256(archive.read(f['path'])).hexdigest() == f['sha256']
+                if hashlib.sha256(archive.read(f['path'])).hexdigest() != f['sha256']:
+                    raise ValueError(f'Archived metadata SHA-256 mismatch: {f["path"]}')
     retained = {str(f.relative_to(module)):dict(bytes=f.stat().st_size, sha256=digest(f))
                 for f in (module/'outputs').glob('train-*/model*.pt')}
     result = dict(status='archive_prepared_and_verified_no_deletion', targets=inventory,
@@ -84,7 +87,9 @@ def main():
         archive_sha256=digest(args.archive), retained_models=retained,
         scope='Only listed obsolete synthetic datasets and feature caches; originals, models and previews retained')
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
-    args.receipt.write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+    tmp_receipt = args.receipt.with_name(f'{args.receipt.name}.tmp')
+    tmp_receipt.write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+    tmp_receipt.replace(args.receipt)
     print(json.dumps({k:v for k,v in result.items() if k not in ['targets','retained_models']}, ensure_ascii=False), flush=True)
 
 

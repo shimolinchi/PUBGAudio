@@ -47,6 +47,8 @@ def test_sparse_class_does_not_get_fabricated_probability():
     assert fit['status'] == 'insufficient_labels'
     assert probability([.2], fit) is None
     assert reliability([], []) == dict(frames=0, brier=None, ece=None, bins=[])
+    with pytest.raises(ValueError):
+        fit_binary(np.ones(10)*.2, np.zeros(10), 'vector_norm', minimum_positive_frames=True)
 
 
 @pytest.mark.parametrize('scores,role', [([np.nan], 'external'), ([-.1], 'external'),
@@ -112,7 +114,7 @@ def test_calibration_cli_respects_masks_and_never_needs_test_data(tmp_path, monk
     if with_contract:
         from confidence_policy import write_plan
         policy_path = Path(__file__).resolve().parents[1]/'configs/confidence_v1.json'
-        targets = dict(confidence_policy=json.loads(policy_path.read_text()))
+        targets = dict(confidence_policy=json.loads(policy_path.read_text(encoding='utf-8')))
         (tmp_path/'training_targets.json').write_text(json.dumps(targets), encoding='utf-8')
         plan = write_plan(tmp_path, targets)
     checkpoint = tmp_path/'model.pt'

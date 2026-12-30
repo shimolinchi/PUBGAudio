@@ -145,8 +145,13 @@ def main():
               '- `training_source_identity.json`及`source_snapshot`记录本轮实际训练代码，`metrics.jsonl`保存逐轮原始值。',
               '- 本报告旁的同名JSON保留完整测试指标与检查记录。没有扩大网络或重新生成数据。', '']
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text('\n'.join(lines), encoding='utf-8')
-    args.output.with_suffix('.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
+    json_out = args.output.with_suffix('.json')
+    tmp_md = args.output.with_name(f'{args.output.name}.tmp')
+    tmp_json = json_out.with_name(f'{json_out.name}.tmp')
+    tmp_md.write_text('\n'.join(lines), encoding='utf-8')
+    tmp_json.write_text(json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
+    tmp_md.replace(args.output)
+    tmp_json.replace(json_out)
     print(json.dumps(dict(status=summary['status'], report=str(args.output),
         optimizer_updates=summary['optimizer_updates'], rows=[{k:v for k,v in r.items() if k!='test'} for r in rows])))
 
