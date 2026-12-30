@@ -24,12 +24,14 @@ def main():
         external_classes=['footsteps','vehicle','gunfire'],self_classes=['footsteps','vehicle','gunfire'],
         distance_units='uncalibrated synthetic units',real_game_accuracy_not_evaluated=True)
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    torch.save(result,args.output)
-    reloaded=torch.load(args.output,map_location='cpu',weights_only=True)
+    tmp_output=args.output.with_suffix(args.output.suffix+'.tmp')
+    torch.save(result,tmp_output)
+    reloaded=torch.load(tmp_output,map_location='cpu',weights_only=True)
     for name,tensor in saved['model'].items():
         torch.testing.assert_close(reloaded['model'][name],tensor,rtol=0,atol=0)
     for key in ['mean','std']:
         torch.testing.assert_close(reloaded['normalizer'][key],saved['normalizer'][key],rtol=0,atol=0)
+    tmp_output.replace(args.output)
     print(json.dumps(dict(status='exported_and_verified',output=str(args.output),bytes=args.output.stat().st_size,
         sha256=hashlib.sha256(args.output.read_bytes()).hexdigest(),checkpoint_epoch=saved['epoch']+1)),flush=True)
 

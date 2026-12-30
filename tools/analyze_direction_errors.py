@@ -3,11 +3,13 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from pubg_audio.dataset import SyntheticScenes
 from pubg_audio.features import FeatureNormalizer
 from pubg_audio.model import ModelConfig, PaperSELD
@@ -23,21 +25,27 @@ def circular_error(a, b):
 def summarize(rows):
     if not rows:
         return {'frames': 0}
-    error = np.array([r['azimuth_error_deg'] for r in rows])
+    n = len(rows)
+    error = np.fromiter((r['azimuth_error_deg'] for r in rows), dtype=np.float64, count=n)
+    angle_3d = np.fromiter((r['angle_3d_error_deg'] for r in rows), dtype=np.float64, count=n)
+    truth_deg = np.fromiter((r['truth_deg'] for r in rows), dtype=np.float64, count=n)
+    pred_deg = np.fromiter((r['predicted_deg'] for r in rows), dtype=np.float64, count=n)
+    fb_like = np.fromiter((r['front_back_like'] for r in rows), dtype=np.float64, count=n)
+    lr_like = np.fromiter((r['left_right_like'] for r in rows), dtype=np.float64, count=n)
+    elev_abs = np.fromiter((r['predicted_elevation_abs_deg'] for r in rows), dtype=np.float64, count=n)
+    true_sector = (((truth_deg + 45.0) % 360.0) // 90.0).astype(np.int64)
+    predicted_sector = (((pred_deg + 45.0) % 360.0) // 90.0).astype(np.int64)
     matrix = np.zeros((4, 4), dtype=int)
-    for r in rows:
-        true_sector = int(((r['truth_deg'] + 45) % 360) // 90)
-        predicted_sector = int(((r['predicted_deg'] + 45) % 360) // 90)
-        matrix[true_sector, predicted_sector] += 1
-    return dict(frames=len(rows), azimuth_mae_deg=float(error.mean()),
-        angle_3d_mae_deg=float(np.mean([r['angle_3d_error_deg'] for r in rows])),
+    np.add.at(matrix, (true_sector, predicted_sector), 1)
+    return dict(frames=n, azimuth_mae_deg=float(error.mean()),
+        angle_3d_mae_deg=float(angle_3d.mean()),
         median_azimuth_error_deg=float(np.median(error)),
         p90_azimuth_error_deg=float(np.quantile(error, .9)),
         within_20_deg_fraction=float(np.mean(error <= 20)),
         above_90_deg_fraction=float(np.mean(error > 90)),
-        front_back_like_fraction=float(np.mean([r['front_back_like'] for r in rows])),
-        left_right_like_fraction=float(np.mean([r['left_right_like'] for r in rows])),
-        mean_abs_predicted_elevation_deg=float(np.mean([r['predicted_elevation_abs_deg'] for r in rows])),
+        front_back_like_fraction=float(fb_like.mean()),
+        left_right_like_fraction=float(lr_like.mean()),
+        mean_abs_predicted_elevation_deg=float(elev_abs.mean()),
         true_row_predicted_column_front_right_back_left=matrix.tolist())
 
 
@@ -53,7 +61,9 @@ def main():
     saved = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
     fingerprints = {s: hashlib.sha256((args.dataset / f'manifest_{s}.jsonl').read_bytes()).hexdigest()
                     for s in ['train', 'validation', 'test']}
-    assert fingerprints == saved['dataset_fingerprint']
+    if fingerprints != saved['dataset_fingerprint']:
+        raise ValueError('Dataset manifests differ from checkpoint')
+    distance_scale = float(saved['config'].get('distance_scale', 100.))
     model = PaperSELD(ModelConfig(**saved['model_config'])).to(args.device).eval()
     model.load_state_dict(saved['model'])
     normalizer = FeatureNormalizer(**saved['normalizer'])
@@ -87,30 +97,48 @@ def main():
                 if 'localization_mask' in batch:
                     eligible &= batch['localization_mask'][:, :, 0, :] > 0
                 for cls, name in enumerate(CLASSES):
-                    for b, f in torch.nonzero(eligible[..., cls]).tolist():
-                        pred = chosen[b, f, cls, :3].numpy().astype(float)
-                        truth = batch['target'][b, f, 0, cls, :3].numpy().astype(float)
-                        pred /= max(np.linalg.norm(pred), 1e-12)
-                        truth /= max(np.linalg.norm(truth), 1e-12)
-                        pred_angle = float(np.degrees(np.arctan2(pred[0], pred[1])) % 360)
-                        true_angle = float(np.degrees(np.arctan2(truth[0], truth[1])) % 360)
-                        error = float(circular_error(pred_angle, true_angle))
+                    coords = torch.nonzero(eligible[..., cls])
+                    if not len(coords):
+                        continue
+                    b_idx = coords[:, 0]
+                    f_idx = coords[:, 1]
+                    pred_arr = chosen[b_idx, f_idx, cls, :3].numpy().astype(np.float64)
+                    truth_arr = batch['target'][b_idx, f_idx, 0, cls, :3].numpy().astype(np.float64)
+                    pred_arr /= np.maximum(np.linalg.norm(pred_arr, axis=-1, keepdims=True), 1e-12)
+                    truth_arr /= np.maximum(np.linalg.norm(truth_arr, axis=-1, keepdims=True), 1e-12)
+                    pred_angles = np.degrees(np.arctan2(pred_arr[:, 0], pred_arr[:, 1])) % 360.0
+                    true_angles = np.degrees(np.arctan2(truth_arr[:, 0], truth_arr[:, 1])) % 360.0
+                    errors = circular_error(pred_angles, true_angles)
+                    dots = np.clip(np.sum(pred_arr * truth_arr, axis=-1), -1.0, 1.0)
+                    angle_3d_errors = np.degrees(np.arccos(dots))
+                    elev_abs_degs = np.abs(np.degrees(np.arcsin(np.clip(pred_arr[:, 2], -1.0, 1.0))))
+                    fb_likes = (errors > 60.0) & (circular_error(180.0 - pred_angles, true_angles) < 30.0)
+                    lr_likes = (errors > 60.0) & (circular_error(-pred_angles, true_angles) < 30.0)
+                    true_dists = batch['target'][b_idx, f_idx, 0, cls, 3].numpy().astype(np.float64) * distance_scale
+                    self_veh = (batch['self_target'][b_idx, f_idx, 1] > 0).numpy()
+                    b_list = b_idx.tolist()
+                    f_list = f_idx.tolist()
+                    for k, (b, f) in enumerate(zip(b_list, f_list)):
                         sid = batch['scene_id'][b]
                         at = float(batch['start_seconds'][b]) + (f + .5) * .1
                         vt, speed = views[sid]
                         records[name].append(dict(scene_id=sid, time_seconds=at,
-                            truth_deg=true_angle, predicted_deg=pred_angle, azimuth_error_deg=error,
-                            angle_3d_error_deg=float(np.degrees(np.arccos(np.clip(np.dot(pred, truth), -1, 1)))),
-                            predicted_elevation_abs_deg=float(abs(np.degrees(np.arcsin(np.clip(pred[2], -1, 1))))),
-                            front_back_like=bool(error > 60 and circular_error(180 - pred_angle, true_angle) < 30),
-                            left_right_like=bool(error > 60 and circular_error(-pred_angle, true_angle) < 30),
+                            truth_deg=float(true_angles[k]), predicted_deg=float(pred_angles[k]),
+                            azimuth_error_deg=float(errors[k]),
+                            angle_3d_error_deg=float(angle_3d_errors[k]),
+                            predicted_elevation_abs_deg=float(elev_abs_degs[k]),
+                            front_back_like=bool(fb_likes[k]),
+                            left_right_like=bool(lr_likes[k]),
                             yaw_speed_deg_s=float(np.interp(at, vt, speed)),
-                            true_distance_units=float(batch['target'][b, f, 0, cls, 3]) * saved['config'].get('distance_scale', 100.),
-                            self_vehicle_present=bool(batch['self_target'][b, f, 1] > 0)))
+                            true_distance_units=float(true_dists[k]),
+                            self_vehicle_present=bool(self_veh[k])))
                 if batch_number % 6 == 0:
                     print(f'{split}: {min((batch_number+1)*8,len(dataset))}/{len(dataset)} windows', flush=True)
         summary = {}
         for name, rows in records.items():
+            by_scene = {sid: [] for sid in views}
+            for r in rows:
+                by_scene[r['scene_id']].append(r)
             groups = {
                 'yaw_below_5_deg_s': [r for r in rows if r['yaw_speed_deg_s'] < 5],
                 'yaw_5_to_30_deg_s': [r for r in rows if 5 <= r['yaw_speed_deg_s'] < 30],
@@ -122,19 +150,25 @@ def main():
                 'self_vehicle_absent': [r for r in rows if not r['self_vehicle_present']],
             }
             summary[name] = dict(overall=summarize(rows), subsets={k: summarize(v) for k, v in groups.items()},
-                per_scene={sid: summarize([r for r in rows if r['scene_id'] == sid]) for sid in views})
+                per_scene={sid: summarize(by_scene[sid]) for sid in views})
         report['splits'][split] = summary
     reference = json.loads(args.reference_test.read_text(encoding='utf-8'))
-    assert reference['checkpoint_epoch'] == saved['epoch']
-    assert reference['checkpoint_sha256'] == saved.get('training_checkpoint_sha256', report['checkpoint_sha256'])
+    if reference['checkpoint_epoch'] != saved['epoch']:
+        raise ValueError('Reference test checkpoint epoch mismatch')
+    if reference['checkpoint_sha256'] != saved.get('training_checkpoint_sha256', report['checkpoint_sha256']):
+        raise ValueError('Reference test checkpoint SHA-256 mismatch')
     for name in CLASSES:
         expected = reference['diagnostics']['external']['per_class'][name]['conditional_localization']
         actual = report['splits']['test'][name]['overall']
-        assert actual['frames'] == expected['detected_single_source_frames'], (name, actual, expected)
-        assert abs(actual['angle_3d_mae_deg'] - expected['angular_mae_degrees']) < .002, (name, actual, expected)
+        if actual['frames'] != expected['detected_single_source_frames']:
+            raise ValueError(f'Frame count mismatch for {name}: {actual} vs {expected}')
+        if abs(actual['angle_3d_mae_deg'] - expected['angular_mae_degrees']) >= .002:
+            raise ValueError(f'3D angular MAE mismatch for {name}: {actual} vs {expected}')
     report['existing_test_metric_reproduced'] = True
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
+    tmp_output = args.output.with_suffix(args.output.suffix + '.tmp')
+    tmp_output.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
+    tmp_output.replace(args.output)
     print(json.dumps({split: {c: v['overall'] for c, v in classes.items()}
                       for split, classes in report['splits'].items()}, ensure_ascii=False), flush=True)
 

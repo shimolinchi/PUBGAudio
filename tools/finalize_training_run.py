@@ -3,7 +3,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import sys
 import tempfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 
 
 def read(path):return json.loads(path.read_text(encoding='utf-8'))
@@ -22,8 +25,8 @@ def main():
     info=read(args.run/'run.json')
     if info['status']!='training_completed':raise ValueError('Training must already be complete')
     records=[json.loads(s) for s in (args.run/'metrics.jsonl').read_text(encoding='utf-8').splitlines()]
-    assert len(records)==info['completed_epochs']
-    assert [r['epoch'] for r in records]==list(range(len(records)))
+    if len(records)!=info['completed_epochs'] or [r['epoch'] for r in records]!=list(range(len(records))):
+        raise ValueError('Training metrics history does not match completed_epochs')
     if not (args.run/'tracking-live/wandb_run.json').exists():
         raise ValueError('An existing project-bound W&B run is required')
     history_hash=digest(args.run/'metrics.jsonl')
@@ -48,15 +51,21 @@ def main():
         else:
             report=evaluate_checkpoint(args.run/checkpoint,args.dataset,'test',args.device,info['batch_size'],0,.5)
             evaluated.append(filename)
-        assert report['checkpoint_sha256']==digest(args.run/checkpoint)
-        assert report['checkpoint_epoch']==chosen['epoch']
-        assert report['dataset_fingerprint']==fingerprints
-        assert report['diagnostics']['threshold']==.5 and report['split']=='test'
+        if (
+            report['checkpoint_sha256']!=digest(args.run/checkpoint)
+            or report['checkpoint_epoch']!=chosen['epoch']
+            or report['dataset_fingerprint']!=fingerprints
+            or report['diagnostics']['threshold']!=.5
+            or report['split']!='test'
+        ):
+            raise ValueError(f'Evaluation report validation failed for {filename}')
         if namespace=='test_detection':
             report['checkpoint_selection']='maximum validation external macro F1; test not used for selection'
         elif namespace=='test_localization':
             report['checkpoint_selection']='maximum validation localization-aware macro F1; test not used for selection'
-        path.write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+        tmp_path=path.with_suffix(path.suffix+'.tmp')
+        tmp_path.write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+        tmp_path.replace(path)
         reports.append((namespace,report))
     from pubg_audio.tracking import start_run,log_evaluation
     tracker=start_run(args.wandb_config,args.run/'tracking-live',args.run.name,{},mode='online')
@@ -68,13 +77,17 @@ def main():
             tracker.summary.update(dict(best_localization_macro_f1=info['best_localization_macro_f1'],
                 best_localization_epoch=info['best_localization_epoch']))
         for namespace,report in reports:log_evaluation(tracker,report,namespace)
-    assert digest(args.run/'metrics.jsonl')==history_hash,'Finalization must not change training history'
+    if digest(args.run/'metrics.jsonl')!=history_hash:
+        raise ValueError('Finalization must not change training history')
     receipt=dict(status='final_evaluation_and_tracking_completed',completed_epochs=info['completed_epochs'],
         optimizer_updates_added=0,training_metrics_sha256=history_hash,evaluated_now=evaluated,
         existing_reports_reused=[f for _,_,f in selections if f not in evaluated],
         checkpoint_epochs={name:report['checkpoint_epoch']+1 for name,report in reports},
         wandb_url=read(args.run/'tracking-live/wandb_run.json')['url'])
-    (args.run/'finalization.json').write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
+    finalization_path=args.run/'finalization.json'
+    tmp_finalization=finalization_path.with_suffix('.json.tmp')
+    tmp_finalization.write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
+    tmp_finalization.replace(finalization_path)
     print(json.dumps(receipt),flush=True)
 
 

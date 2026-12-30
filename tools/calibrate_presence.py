@@ -25,6 +25,7 @@ def main():
     parser.add_argument('--validation-cache',type=Path)
     parser.add_argument('--seed',type=int,help='Legacy datasets only; new datasets freeze their calibration scene split')
     parser.add_argument('--threads',type=int,default=2)
+    parser.add_argument('--device',choices=('cpu','cuda'),default='cpu')
     args=parser.parse_args()
     if args.output.exists(): raise ValueError('Preserve an existing calibration; choose a new output')
     if args.threads < 1: raise ValueError('Threads must be positive')
@@ -52,13 +53,16 @@ def main():
         fit_ids,audit_ids=split_scenes(data.rows,seed)
     if args.validation_cache: data=prepare_cache(data,args.validation_cache)
     data.normalizer=FeatureNormalizer(**saved['normalizer'])
-    model=PaperSELD(cfg).eval();model.load_state_dict(saved['model'])
+    model=PaperSELD(cfg).eval()
+    if args.device!='cpu': model=model.to(args.device)
+    model.load_state_dict(saved['model'])
     records={part:{role:{cls:[[],[]] for cls in CLASSES} for role in ['external','self']} for part in ['fit','audit']}
     with torch.inference_mode():
         for i,batch in enumerate(DataLoader(data,batch_size=16,shuffle=False,num_workers=0)):
-            out=model(batch['features'])
-            norm=out['accddoa'][...,:3].norm(dim=-1).amax(dim=2) if 'accddoa' in out else out['accdoa'].norm(dim=-1)
-            scores={'external':norm.numpy(),'self':out['self_logits'].sigmoid().numpy()}
+            features=batch['features'] if args.device=='cpu' else batch['features'].to(args.device)
+            out=model(features)
+            norm=(out['accddoa'][...,:3].norm(dim=-1).amax(dim=2) if 'accddoa' in out else out['accdoa'].norm(dim=-1)).cpu()
+            scores={'external':norm.numpy(),'self':out['self_logits'].sigmoid().cpu().numpy()}
             truths={'external':batch['counts'].numpy()>0,'self':batch['self_target'].numpy()>0}
             masks={'external':batch['mask'].numpy()>0,'self':batch['self_mask'].numpy()>0}
             for row,sid in enumerate(batch['scene_id']):
@@ -96,7 +100,9 @@ def main():
                     'Correlated synthetic frames; not real-game calibration or independent real-game validation.',
                     'No direction/distance confidence; no test labels used; natural calibration class frequencies retained.'])
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.output.write_text(json.dumps(result,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+    tmp_output=args.output.with_suffix(args.output.suffix+'.tmp')
+    tmp_output.write_text(json.dumps(result,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+    tmp_output.replace(args.output)
     print(json.dumps(dict(status='calibration_fitted',output=str(args.output),checkpoint_epoch=saved['epoch']+1)),flush=True)
 
 
