@@ -29,6 +29,8 @@ def main():
     args=parser.parse_args()
     if args.output.exists(): raise ValueError('Preserve an existing calibration; choose a new output')
     if args.threads < 1: raise ValueError('Threads must be positive')
+    if args.device == 'cuda' and not torch.cuda.is_available():
+        raise RuntimeError('CUDA requested (--device cuda), but torch.cuda.is_available() is False')
     torch.set_num_threads(args.threads)
     fingerprint=sha256(args.checkpoint)
     saved=torch.load(args.checkpoint,map_location='cpu',weights_only=True)

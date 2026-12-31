@@ -43,7 +43,7 @@ class FrameDiagnostics:
 
     def update(self, outputs, batch):
         outputs = {k:v.detach().cpu() for k,v in outputs.items()}
-        batch = {k:v.detach().cpu() if isinstance(v,torch.Tensor) else v for k,v in batch.items()}
+        batch = {k:v.detach().cpu() if isinstance(v,torch.Tensor) else v for k,v in batch.items() if k != 'features'}
         if 'accddoa' in outputs:
             raw = outputs['accddoa']
             scores = torch.linalg.vector_norm(raw[...,:3],dim=-1)
@@ -116,6 +116,8 @@ def evaluate_checkpoint(checkpoint, root, split='test', device='cpu', batch_size
     checkpoint,root=Path(checkpoint),Path(root)
     if split not in ['validation','test'] or not 0<threshold<1 or batch_size<1 or workers<0:
         raise ValueError('Invalid evaluation settings')
+    if str(device).startswith('cuda') and not torch.cuda.is_available():
+        raise RuntimeError('CUDA evaluation requested (--device cuda), but torch.cuda.is_available() is False')
     saved = torch.load(checkpoint,map_location='cpu',weights_only=True)
     fingerprints = {name:_sha256_file(root/f'manifest_{name}.jsonl')
                     for name in ['train','validation','test']}

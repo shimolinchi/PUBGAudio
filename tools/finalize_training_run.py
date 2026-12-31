@@ -43,6 +43,8 @@ def main():
     tempfile.tempdir=str(staging)
     import torch
     from pubg_audio.evaluate import evaluate_checkpoint
+    if args.device == 'cuda' and not torch.cuda.is_available():
+        raise RuntimeError('CUDA requested (--device cuda), but torch.cuda.is_available() is False')
     torch.set_num_threads(4)
     selections=[('test','best.pt','test.json'),('test_detection','best_detection.pt','test_detection.json')]
     if (args.run/'best_localization.pt').exists():
@@ -91,7 +93,7 @@ def main():
         wandb_url=read(args.run/'tracking-live/wandb_run.json')['url'])
     finalization_path=args.run/'finalization.json'
     tmp_finalization=finalization_path.with_suffix('.json.tmp')
-    tmp_finalization.write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
+    tmp_finalization.write_text(json.dumps(receipt,indent=2,allow_nan=False)+'\n',encoding='utf-8')
     tmp_finalization.replace(finalization_path)
     print(json.dumps(receipt),flush=True)
 

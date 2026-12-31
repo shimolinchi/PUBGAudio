@@ -65,6 +65,8 @@ def main():
     p.add_argument('--reference-test', type=Path, required=True)
     p.add_argument('--device', choices=['cuda', 'cpu'], default='cuda')
     args = p.parse_args()
+    if args.device == 'cuda' and not torch.cuda.is_available():
+        raise RuntimeError('CUDA requested (--device cuda), but torch.cuda.is_available() is False')
     torch.set_num_threads(4)
     saved = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
     fingerprints = {s: _sha256_file(args.dataset / f'manifest_{s}.jsonl')
