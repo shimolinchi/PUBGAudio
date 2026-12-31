@@ -17,13 +17,19 @@ from .losses import training_loss
 from .model import ModelConfig, PaperSELD
 from .tracking import start_run, log_epoch, log_evaluation
 from .evaluate import FrameDiagnostics, evaluate_checkpoint
-from .cache import prepare_cache
+from .cache import prepare_cache, sha
 from .augmentation import RandomCropScenes, EpochCropSampler, prepare_target_plans
 
 
 def _atomic_save(obj, path):
     tmp = path.with_suffix('.tmp.pt')
     torch.save(obj, tmp)
+    tmp.replace(path)
+
+
+def _atomic_write_json(path, obj):
+    tmp = path.with_name(f'{path.name}.tmp')
+    tmp.write_text(json.dumps(obj, indent=2, allow_nan=False) + '\n', encoding='utf-8')
     tmp.replace(path)
 
 
@@ -78,6 +84,8 @@ def main():
     args=p.parse_args()
     if args.batch_size<1 or args.threads<1 or args.workers<0 or (args.epochs is not None and args.epochs<1):
         p.error('Epochs, batch size and threads must be positive; workers must be nonnegative')
+    if args.device=='cuda' and not torch.cuda.is_available():
+        p.error('CUDA requested (--device cuda) but torch.cuda.is_available() is False')
     if not args.resume and (args.output/'last.pt').exists():
         raise ValueError('Existing training run: use --resume or a fresh output directory')
     torch.set_num_threads(args.threads)
@@ -88,7 +96,7 @@ def main():
     if model_cfg.classes != 3:
         raise ValueError('Synthetic adapter supports three labelled classes; paper_13class config is for topology verification')
     kwargs=dict(classes=model_cfg.classes,distance_scale=cfg.get('distance_scale',100.),max_scenes=2 if args.smoke else None)
-    dataset_fingerprint={split:hashlib.sha256((args.dataset/f'manifest_{split}.jsonl').read_bytes()).hexdigest()
+    dataset_fingerprint={split:sha(args.dataset/f'manifest_{split}.jsonl')
                          for split in ['train','validation','test']}
     train=SyntheticScenes(args.dataset,'train',**kwargs)
     raw_train=train
@@ -224,7 +232,7 @@ def main():
             train_base_fixed_crops=len(raw_train),augmentation=augmentation,
             training_sample_mode='random_5s_windows_on_100ms_grid' if sampler is not None else 'fixed_5s_windows',
             real_game_accuracy_not_evaluated=True)
-        (args.output/'run.json').write_text(json.dumps(info,indent=2)+'\n',encoding='utf-8')
+        _atomic_write_json(args.output/'run.json', info)
         if tracker is not None:
             tracker.summary.update(dict(best_validation_loss=best,completed_epochs=epoch+1,real_game_accuracy_not_evaluated=True,
                 best_detection_macro_f1=best_detection if best_detection_epoch is not None else None,
@@ -235,7 +243,7 @@ def main():
             if not (args.output/'best.pt').exists():
                 raise ValueError('No best validation loss checkpoint available for test evaluation')
             report=evaluate_checkpoint(args.output/'best.pt',args.dataset,'test',args.device,args.batch_size,args.workers,.5)
-            (args.output/'test.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+            _atomic_write_json(args.output/'test.json', report)
             print(json.dumps(dict(status='held_out_test_completed',checkpoint_epoch=report['checkpoint_epoch']+1,
                 f1={role:{cls:row['f1'] for cls,row in report['diagnostics'][role]['per_class'].items()}
                     for role in ['external','self']})),flush=True)
@@ -243,7 +251,7 @@ def main():
             if cfg.get('save_detection_checkpoint',False) and (args.output/'best_detection.pt').exists():
                 report=evaluate_checkpoint(args.output/'best_detection.pt',args.dataset,'test',args.device,args.batch_size,args.workers,.5)
                 report['checkpoint_selection']='maximum validation external macro F1; test not used for selection'
-                (args.output/'test_detection.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+                _atomic_write_json(args.output/'test_detection.json', report)
                 print(json.dumps(dict(status='detection_checkpoint_test_completed',checkpoint_epoch=report['checkpoint_epoch']+1,
                     f1={role:{cls:row['f1'] for cls,row in report['diagnostics'][role]['per_class'].items()}
                         for role in ['external','self']})),flush=True)
@@ -251,7 +259,7 @@ def main():
             if cfg.get('save_localization_checkpoint',False) and (args.output/'best_localization.pt').exists():
                 report=evaluate_checkpoint(args.output/'best_localization.pt',args.dataset,'test',args.device,args.batch_size,args.workers,.5)
                 report['checkpoint_selection']='maximum validation localization-aware macro F1; test not used for selection'
-                (args.output/'test_localization.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+                _atomic_write_json(args.output/'test_localization.json', report)
                 if tracker is not None:log_evaluation(tracker,report,namespace='test_localization')
 
 

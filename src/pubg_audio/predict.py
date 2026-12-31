@@ -95,7 +95,9 @@ def main():
         legacy_self_probabilities_are_uncalibrated=True,
         position_estimates_have_no_calibrated_uncertainty=True,frames=frames)
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+    tmp_out=args.output.with_name(f'{args.output.name}.tmp')
+    tmp_out.write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+    tmp_out.replace(args.output)
     print(json.dumps(dict(frames=len(frames),output=str(args.output))))
 
 

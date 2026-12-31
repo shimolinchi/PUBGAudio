@@ -103,8 +103,12 @@ def main():
 
     try:
         stage('frozen_source_check', [sys.executable, '-c',
-            "import pathlib,sys,pubg_audio.train; actual=pathlib.Path(pubg_audio.train.__file__).resolve(); "
-            "assert actual==pathlib.Path(sys.argv[1]).resolve(), actual; print('Frozen training source:',actual)",
+            "import pathlib,sys,pubg_audio.train; "
+            "actual=pathlib.Path(pubg_audio.train.__file__).resolve(); "
+            "expected=pathlib.Path(sys.argv[1]).resolve(); "
+            "if_err=(actual!=expected); "
+            "(_ for _ in ()).throw(RuntimeError(f'Frozen source mismatch: {actual} != {expected}')) if if_err else None; "
+            "print('Frozen training source:',actual)",
             frozen/'src/pubg_audio/train.py'])
         stage('training_and_test', [sys.executable, '-u', '-m', 'pubg_audio.train',
             '--dataset', dataset, '--config', output/'training_config.json', '--output', output,
