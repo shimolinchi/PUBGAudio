@@ -27,6 +27,8 @@ def main():
     args=p.parse_args()
     if args.steps<1:
         p.error('Steps must be positive')
+    if args.device=='cuda' and not torch.cuda.is_available():
+        p.error('CUDA requested (--device cuda) but torch.cuda.is_available() is False')
     torch.set_num_threads(4); torch.manual_seed(20260907)
     reference=torch.load(args.reference_checkpoint,map_location='cpu',weights_only=True)
     cfg=ModelConfig(**reference['model_config'])
@@ -70,7 +72,7 @@ def main():
         scope='memorization sanity check on seen training crops, not validation or test accuracy',weights_saved=False)
     args.output.parent.mkdir(parents=True,exist_ok=True)
     tmp_output=args.output.with_suffix(args.output.suffix+'.tmp')
-    tmp_output.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+    tmp_output.write_text(json.dumps(report,indent=2,allow_nan=False)+'\n',encoding='utf-8')
     tmp_output.replace(args.output)
     print(json.dumps(dict(status=report['status'],elapsed_seconds=report['elapsed_seconds'])),flush=True)
 

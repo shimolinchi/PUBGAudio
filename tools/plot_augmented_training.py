@@ -32,10 +32,11 @@ def main():
         axes[0,1].plot(updates,[r['validation_loss'] for r in rows],color=colors[i],ls='--',lw=.8,alpha=.75,label=labels[i]+' / validation')
         test=item['reports']['detection']['test']['diagnostics']['external']['per_class']
         classes=('footsteps','vehicle','gunfire');x=np.arange(3)+(i-.5)*.34
-        f1=[test[c]['f1']*100 for c in classes]
+        f1=[(0. if test[c]['f1'] is None else test[c]['f1']*100) for c in classes]
         bars=axes[1,0].bar(x,f1,width=.32,color=colors[i],label=labels[i])
         axes[1,0].bar_label(bars,fmt='%.1f',fontsize=8,padding=3)
-        angles=[test[c]['conditional_localization']['angular_mae_degrees'] for c in classes]
+        angles=[(0. if test[c]['conditional_localization']['angular_mae_degrees'] is None
+                 else test[c]['conditional_localization']['angular_mae_degrees']) for c in classes]
         bars=axes[1,1].bar(x,angles,width=.32,color=colors[i],label=labels[i])
         axes[1,1].bar_label(bars,fmt='%.1f',fontsize=8,padding=3)
     axes[0,0].set(title='Validation macro F1 (bold: best so far)',ylabel='F1',xlabel='Optimizer updates (thousands)',ylim=(0,1))

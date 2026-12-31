@@ -12,7 +12,17 @@ NAMES=('脚步','车辆','枪声')
 def read(path):return json.loads(path.read_text(encoding='utf-8'))
 
 
-def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+def _require(condition, message='Report verification failed'):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(path):
+    hasher = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def history(path):
@@ -40,18 +50,18 @@ def main():
     data=read(args.dataset/'summary.json')
     info=read(args.run/'run.json');old_info=read(args.baseline/'run.json')
     rows=history(args.run);old_rows=history(args.baseline)
-    assert verification['status']=='passed' and verification['clips']==108
-    assert verification['extension']['held_out_manifests_unchanged']
-    assert info['status']=='training_completed' and info['completed_epochs']==len(rows)==400
-    assert [r['epoch'] for r in rows]==list(range(400))
-    assert all(r['train_batches']==72 and not r['smoke_only'] for r in rows)
-    assert info['early_stopping_enabled'] is False
-    assert info['train_scenes']==96 and info['train_crops']==1152
-    assert info['train_base_fixed_crops']==2304
-    assert info['augmentation']==dict(enabled=True,mirror_probability=.5,crops_per_scene=12)
-    assert info['model_config']==old_info['model_config']
-    assert info['seed']==old_info['seed'] and info['batch_size']==old_info['batch_size']==16
-    assert all(r['learning_rate']==.001 for r in rows+old_rows)
+    _require(verification['status']=='passed' and verification['clips']==108, 'Dataset verification status/clips mismatch')
+    _require(verification['extension']['held_out_manifests_unchanged'], 'Held-out manifests changed')
+    _require(info['status']=='training_completed' and info['completed_epochs']==len(rows)==400, 'Expected 400 completed epochs')
+    _require([r['epoch'] for r in rows]==list(range(400)), 'Epoch indices out of order')
+    _require(all(r['train_batches']==72 and not r['smoke_only'] for r in rows), 'Unexpected train_batches or smoke flag')
+    _require(info['early_stopping_enabled'] is False, 'Expected early_stopping_enabled=False')
+    _require(info['train_scenes']==96 and info['train_crops']==1152, 'Unexpected train scene/crop counts')
+    _require(info['train_base_fixed_crops']==2304, 'Unexpected base fixed crop count')
+    _require(info['augmentation']==dict(enabled=True,mirror_probability=.5,crops_per_scene=12), 'Unexpected augmentation config')
+    _require(info['model_config']==old_info['model_config'], 'Model config differs from baseline')
+    _require(info['seed']==old_info['seed'] and info['batch_size']==old_info['batch_size']==16, 'Seed or batch size mismatch')
+    _require(all(r['learning_rate']==.001 for r in rows+old_rows), 'Learning rate mismatch')
     identity=read(args.run/'training_source_identity.json')
     module_src = Path(__file__).resolve().parents[1] / 'src/pubg_audio'
     for name,sha in identity.items():
@@ -65,13 +75,13 @@ def main():
         for rule,checkpoint,filename in [('loss','best.pt','test.json'),('detection','best_detection.pt','test_detection.json')]:
             chosen=min(records,key=lambda r:r['validation_loss']) if rule=='loss' else max(records,key=lambda r:r['validation_external_macro_f1'])
             test=read(folder/filename)
-            assert test['checkpoint_epoch']==chosen['epoch']
-            assert test['checkpoint_sha256']==digest(folder/checkpoint)
-            assert test['split']=='test' and test['scenes']==6 and test['crops']==144
-            assert test['diagnostics']['threshold']==.5
+            _require(test['checkpoint_epoch']==chosen['epoch'], 'Checkpoint epoch mismatch')
+            _require(test['checkpoint_sha256']==digest(folder/checkpoint), 'Checkpoint SHA-256 mismatch')
+            _require(test['split']=='test' and test['scenes']==6 and test['crops']==144, 'Test split/count mismatch')
+            _require(test['diagnostics']['threshold']==.5, 'Diagnostic threshold mismatch')
             for split in ('validation','test'):
-                assert test['dataset_fingerprint'][split]==verification['manifests_sha256'][split]
-            if folder==args.run:assert test['dataset_fingerprint']==verification['manifests_sha256']
+                _require(test['dataset_fingerprint'][split]==verification['manifests_sha256'][split], 'Dataset fingerprint mismatch')
+            if folder==args.run:_require(test['dataset_fingerprint']==verification['manifests_sha256'], 'Run dataset fingerprint mismatch')
             reports[rule]=dict(selected_epoch=chosen['epoch']+1,validation_loss=chosen['validation_loss'],
                 validation_macro_f1=chosen['validation_external_macro_f1'],test_macro_f1=macro(test),test=test)
         comparisons.append(dict(name=title,run=str(folder),completed_epochs=len(records),
@@ -80,7 +90,8 @@ def main():
     for role in ('external','self'):
         for c in CLASSES:
             for key in ('positive_frames','valid_frames','ignored_frames'):
-                assert old['diagnostics'][role]['per_class'][c][key]==new['diagnostics'][role]['per_class'][c][key]
+                _require(old['diagnostics'][role]['per_class'][c][key]==new['diagnostics'][role]['per_class'][c][key],
+                         f'Test support count changed for {role}/{c}/{key}')
     added=set(data['extension']['new_scene_ids'])
     new_scenes=[r for r in data['results'] if r['id'] in added]
     kinds=Counter();observable=Counter()

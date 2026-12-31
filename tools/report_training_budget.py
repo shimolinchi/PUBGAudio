@@ -13,6 +13,19 @@ def read(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+def _require(condition, message='Budget verification failed'):
+    if not condition:
+        raise ValueError(message)
+
+
+def _sha256_file(path):
+    hasher = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
 def records(path):
     return [json.loads(s) for s in (path/'metrics.jsonl').read_text(encoding='utf-8').splitlines()]
 
@@ -38,13 +51,13 @@ def main():
     history = records(run)
     early = records(run/'budget_30')
     verification = read(args.dataset/'verification.json')
-    assert info['status'] == 'training_completed'
-    assert info['completed_epochs'] == len(history) == 250
-    assert [r['epoch'] for r in history] == list(range(250))
-    assert early == history[:30], 'Paired snapshot must belong to this same run'
-    assert all(r['train_batches'] == 72 for r in history)
-    assert info['early_stopping_enabled'] is False
-    assert verification['status'] == 'passed'
+    _require(info['status'] == 'training_completed', 'Run did not complete')
+    _require(info['completed_epochs'] == len(history) == 250, 'Expected 250 completed epochs')
+    _require([r['epoch'] for r in history] == list(range(250)), 'Epoch history out of order')
+    _require(early == history[:30], 'Paired snapshot must belong to this same run')
+    _require(all(r['train_batches'] == 72 for r in history), 'Unexpected train_batches')
+    _require(info['early_stopping_enabled'] is False, 'Expected early_stopping_enabled=False')
+    _require(verification['status'] == 'passed', 'Dataset verification did not pass')
     rows = []
     for budget, folder, hist in [(30, run/'budget_30', early), (250, run, history)]:
         for rule, checkpoint, filename in [
@@ -53,11 +66,11 @@ def main():
             chosen = min(hist, key=lambda r:r['validation_loss']) if checkpoint == 'best.pt' else max(
                 hist, key=lambda r:r['validation_external_macro_f1'])
             test = read(folder/filename)
-            assert test['split'] == 'test' and test['scenes'] == 6 and test['crops'] == 144
-            assert test['checkpoint_epoch'] == chosen['epoch']
-            assert test['checkpoint_sha256'] == hashlib.sha256((folder/checkpoint).read_bytes()).hexdigest()
-            assert test['dataset_fingerprint'] == verification['manifests_sha256']
-            assert test['diagnostics']['threshold'] == .5
+            _require(test['split'] == 'test' and test['scenes'] == 6 and test['crops'] == 144, 'Test split/count mismatch')
+            _require(test['checkpoint_epoch'] == chosen['epoch'], 'Checkpoint epoch mismatch')
+            _require(test['checkpoint_sha256'] == _sha256_file(folder/checkpoint), 'Checkpoint SHA-256 mismatch')
+            _require(test['dataset_fingerprint'] == verification['manifests_sha256'], 'Dataset fingerprint mismatch')
+            _require(test['diagnostics']['threshold'] == .5, 'Diagnostic threshold mismatch')
             rows.append(dict(budget=budget, rule=rule, checkpoint=str(folder/checkpoint),
                 epoch=chosen['epoch']+1, validation_loss=chosen['validation_loss'],
                 validation_macro_f1=chosen['validation_external_macro_f1'],

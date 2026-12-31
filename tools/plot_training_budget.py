@@ -55,8 +55,10 @@ def main():
     if args.long_run:summary['long_run']=draw(axes[1],args.long_run,'Fixed 250-epoch run')
     fig.suptitle('Training budget: lower combined loss and higher detection F1 are different objectives',fontsize=12)
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    fig.savefig(args.output,dpi=160,facecolor='white')
+    tmp_out = args.output.with_name(f'{args.output.stem}.tmp{args.output.suffix or ".png"}')
+    fig.savefig(tmp_out,dpi=160,facecolor='white')
     plt.close(fig)
+    tmp_out.replace(args.output)
     print(json.dumps(dict(output=str(args.output),**summary)))
 
 
